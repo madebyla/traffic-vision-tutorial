@@ -10,15 +10,17 @@ Trois conteneurs, décrits dans [docker-compose.yml](docker-compose.yml) :
 |---|---|
 | `train` | FFmpeg, entraînement Lightning, export ONNX. C'est là qu'on travaille. |
 | `mlflow` | Enregistre les expériences (interface web) |
-| `deepstream` | Pipeline vidéo (J4, pas encore disponible) |
+| `deepstream` | Pipeline vidéo (J4), démarre avec `docker compose --profile deepstream up -d deepstream` |
 
-Dans les conteneurs :
+Les dossiers des conteneurs sont des dossiers du serveur (volumes) : c'est le même dossier vu sous deux noms, pas une copie.
 
-| Dossier | Contenu |
-|---|---|
-| `/workspace` | ce dépôt |
-| `/datasets/bdd100k` | le dataset sur le NAS, en lecture seule |
-| `/work` | tout ce qu'on produit (dossier `WORK_HOST_DIR` sur le serveur) |
+| Dans le conteneur | Sur le serveur | Contenu |
+|---|---|---|
+| `/workspace` | `~/traffic-vision-tutorial` | le code (ce dépôt) |
+| `/work` | `~/trafic_work` (`WORK_HOST_DIR` du `.env`) | tout ce qu'on produit : extraits vidéo, images, modèles, MLflow |
+| `/datasets/bdd100k` | le NAS | le dataset, en lecture seule |
+
+Le code et les sorties sont séparés : les sorties pèsent des Go et ne doivent jamais aller dans Git, et des dizaines de milliers de fichiers dans le dépôt ralentiraient VS Code. Pour voir `/work` dans VS Code : *File -> Add Folder to Workspace...* -> `/work`.
 
 ## Mise en route
 
@@ -100,6 +102,13 @@ Pour revenir sur le serveur hors conteneur : `><` -> **Reopen Folder in SSH**.
 | `docker compose exec train pytest` | lance les tests |
 
 Dans le terminal de VS Code (Dev Container), on est déjà dans `train` : taper directement `python scripts/check_env.py` ou `pytest`.
+
+Scripts FFmpeg (dans le Dev Container) :
+
+| Commande | Effet |
+|---|---|
+| `python scripts/ffmpeg/prepare_clips.py` | 10 extraits de 15 s du split test (H.264, 1280 x 720, 30 i/s, NVENC) dans `/work/clips`, pour DeepStream |
+| `python scripts/ffmpeg/benchmark.py <video>` | compare `libx264` et NVENC (temps, taille, vitesse, SSIM) -> `/work/ffmpeg/benchmark/benchmark.csv` |
 
 La machine est partagée : `docker compose down` n'arrête que les conteneurs de ce projet. Ne jamais redémarrer Docker ni toucher aux conteneurs des autres.
 
