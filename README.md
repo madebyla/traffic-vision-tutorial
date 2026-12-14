@@ -10,15 +10,17 @@ Trois conteneurs, décrits dans [docker-compose.yml](docker-compose.yml) :
 |---|---|
 | `train` | FFmpeg, entraînement Lightning, export ONNX. C'est là qu'on travaille. |
 | `mlflow` | Enregistre les expériences (interface web) |
-| `deepstream` | Pipeline vidéo (J4, pas encore disponible) |
+| `deepstream` | Pipeline vidéo (J4), démarre avec `docker compose --profile deepstream up -d deepstream` |
 
-Dans les conteneurs :
+Les dossiers des conteneurs sont des dossiers du serveur (volumes) : c'est le même dossier vu sous deux noms, pas une copie.
 
-| Dossier | Contenu |
-|---|---|
-| `/workspace` | ce dépôt |
-| `/datasets/bdd100k` | le dataset sur le NAS, en lecture seule |
-| `/work` | tout ce qu'on produit (dossier `WORK_HOST_DIR` sur le serveur) |
+| Dans le conteneur | Sur le serveur | Contenu |
+|---|---|---|
+| `/workspace` | `~/traffic-vision-tutorial` | le code (ce dépôt) |
+| `/work` | `~/trafic_work` (`WORK_HOST_DIR` du `.env`) | tout ce qu'on produit : extraits vidéo, images, modèles, MLflow |
+| `/datasets/bdd100k` | le NAS | le dataset, en lecture seule |
+
+Le code et les sorties sont séparés : les sorties pèsent des Go et ne doivent jamais aller dans Git, et des dizaines de milliers de fichiers dans le dépôt ralentiraient VS Code. Pour voir `/work` dans VS Code : *File -> Add Folder to Workspace...* -> `/work`.
 
 ## Mise en route
 
@@ -101,6 +103,13 @@ Pour revenir sur le serveur hors conteneur : `><` -> **Reopen Folder in SSH**.
 
 Dans le terminal de VS Code (Dev Container), on est déjà dans `train` : taper directement `python scripts/check_env.py` ou `pytest`.
 
+Scripts FFmpeg (dans le Dev Container) :
+
+| Commande | Effet |
+|---|---|
+| `python scripts/ffmpeg/prepare_clips.py` | 10 extraits de 15 s du split test (H.264, 1280 x 720, 30 i/s, NVENC) dans `/work/clips`, pour DeepStream |
+| `python scripts/ffmpeg/benchmark.py <video>` | compare `libx264` et NVENC (temps, taille, vitesse, SSIM) -> `/work/ffmpeg/benchmark/benchmark.csv` |
+
 La machine est partagée : `docker compose down` n'arrête que les conteneurs de ce projet. Ne jamais redémarrer Docker ni toucher aux conteneurs des autres.
 
 ## Ce que j'ai appris
@@ -108,6 +117,14 @@ La machine est partagée : `docker compose down` n'arrête que les conteneurs de
 Les petites astuces au fil de l'eau sont dans [ASTUCES.md](ASTUCES.md).
 
 ### J1 : FFmpeg et données
+
+**FFmpeg** (détail dans [scripts/ffmpeg/EXERCICES.md](scripts/ffmpeg/EXERCICES.md)) :
+- Une commande se lit `ffmpeg [options entrée] -i entrée [options sortie] sortie` : la position d'une option change son sens.
+- Les vidéos BDD100K sont pleines de pièges : stockées en portrait avec une indication de rotation, cadence irrégulière (téléphones), images B. FFmpeg tourne l'image tout seul quand il décode, mais il faut **toujours forcer la cadence** (`-r 30` ou `fps=30`) en réencodant, sinon il duplique des images (x2 en sortie simple, x640 dans une mosaïque).
+- Une vidéo stocke peu d'images complètes (I) et surtout des différences avec les images voisines (P, B) : c'est pourquoi `-c copy` est quasi instantané mais ne coupe que sur une image clé ; réencoder est précis mais coûte du calcul.
+- `-filter_complex` relie plusieurs entrées par des étiquettes (`[0:v]...[a]`), par exemple pour une mosaïque `xstack`.
+- Le GPU a des puces dédiées à la vidéo (NVENC / NVDEC), séparées des cœurs de calcul. NVENC est 2 fois plus rapide que `libx264` ici, avec le fichier le plus léger et une qualité proche (SSIM 0,965 contre 0,981), et surtout il libère le CPU (14 fois moins de calcul) : le bon choix sur une machine partagée.
+- Une mesure qui donne la même note à tout le monde est suspecte : la tester sur un cas dont on connaît la réponse (un encodage sans perte doit avoir un SSIM de 1).
 
 ### J2 : PyTorch, puis Lightning
 
