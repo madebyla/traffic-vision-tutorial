@@ -1,0 +1,7 @@
+# A ajouter apres base.yaml : il ne contient que ce qui change, le reste vient de base.yaml.
+# python scripts/lightning/cli.py fit --config configs/base.yaml --config configs/essai_rapide.yaml
+
+trainer:
+  max_epochs: 2
+  limit_train_batches: 20
+  limit_val_batches: 20

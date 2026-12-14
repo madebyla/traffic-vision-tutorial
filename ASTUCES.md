@@ -11,6 +11,8 @@ Bloc-notes de ce que j'apprends au fil du projet.
 - **Deux dossiers : le code et les sorties** : le code dans le dépôt (petit, dans Git), les sorties dans `/work` (des Go, jamais dans Git, et des milliers de fichiers qui ralentiraient VS Code).
 - **Voir `/work` dans VS Code** : l'explorateur ne montre que `/workspace`. *File -> Add Folder to Workspace...* -> `/work` l'ajoute à côté.
 - **Un `pip install` à la main est perdu** quand le conteneur est recréé : ajouter la bibliothèque dans `docker/train/requirements.txt` puis `docker compose build`.
+- **Une construction qui échoue sur une erreur absurde** (`exec: "/bin/sh": stat /bin/sh: no such file or directory` alors que l'étape d'avant a marché) : une couche du cache est abîmée, et Docker la réutilise à chaque essai (`CACHED` devant l'étape). `docker compose build --no-cache train` refait toutes les étapes de zéro (quelques minutes de plus). Vérifier d'abord que le disque n'est pas plein : `df -h /var/lib/docker`.
+- **Rouvrir le projet dans le conteneur** : `F1` -> *Remote-SSH: Connect to Host...* -> le serveur ; *File -> Open Folder...* -> `~/traffic-vision-tutorial` ; `F1` -> *Dev Containers: Reopen in Container*. En bas à gauche : `Dev Container: traffic-vision-tutorial`. Plus court les fois suivantes : *File -> Open Recent* -> l'entrée `[Dev Container]`. Retour sur le serveur : *Dev Containers: Reopen Folder in SSH*.
 - **Docker n'existe pas dans le conteneur** : les commandes `docker compose` se tapent dans un terminal SSH sur le serveur.
 - **Un seul VS Code suffit** : dans la fenêtre du Dev Container, `Ctrl+Shift+P` -> *Terminal: Create New Integrated Terminal (Local)* (ou la flèche v à côté du **+** du panneau Terminal -> *New Terminal (Local)*) ouvre un terminal sur le PC, puis `ssh identifiant@serveur` -> on est sur le serveur, à côté du terminal du conteneur.
 - **`Failed to initialize NVML: Unknown Error` dans le conteneur** (et `torch.cuda.is_available()` = `False`, `Appareil : cpu`) : le conteneur a perdu l'accès aux GPU après un rechargement de la configuration du serveur. Si `nvidia-smi` marche sur le serveur : `docker compose up -d --force-recreate train`, puis *Reload Window* dans VS Code. Ne pas exporter `CUDA_VISIBLE_DEVICES` à la main : le conteneur ne voit déjà que nos 2 GPU, numérotés 0 et 1.
@@ -174,6 +176,10 @@ Les problèmes de cadence des vidéos BDD100K ont tous la même cause : la **cad
 - **Affectation multiple** : `a, b = f(), g(a)` calcule tout le côté droit **avant** de remplir `a` -> `NameError`. Une ligne par variable quand l'une dépend de l'autre.
 - **Formats dans une f-string** : `{x:.3f}` (3 décimales), `{x:.1%}` (x 100, 1 décimale, `%`), `{x:.0f}` (entier). Guillemets simples dedans : `f"{d['loss']:.3f}"`. Des f-strings à la suite entre parenthèses sont collées en une seule chaîne.
 - **`enumerate` et `zip`** : `for i, x in enumerate(liste)` donne le numéro et l'élément (sans déballer : un couple `(0, "car")`). `zip(a, b)` associe deux listes élément par élément ; il ne s'affiche pas (`<zip object>`), il se parcourt : `for nom, r in zip(CLASSES, recall):`.
+- **Coller un bloc dans `python` (`>>>`)** : l'interpréteur a besoin d'une **ligne vide** pour savoir qu'un bloc indenté (`with`, `for`, `if`) est fini. Une ligne collée juste derrière -> `SyntaxError`, et **tout le bloc** est refusé (d'où un `NameError` ensuite). Dans un fichier `.py`, pas besoin.
+- **`with` = gestionnaire de contexte** : `with torch.no_grad():` (avec les deux-points) n'agit que sur le code indenté dessous. `torch.no_grad()` seul sur une ligne ne fait rien.
+- **`==` compare, `&` est un ET bit à bit** : pour savoir si deux tableaux sont égaux élément par élément, `a == b`.
+- **Format scientifique** : `{x:.2e}` -> `1.26e-05`.
 
 ### pandas
 
@@ -231,6 +237,13 @@ Les problèmes de cadence des vidéos BDD100K ont tous la même cause : la **cad
 - **Matrice de confusion** : `confusion[vrai, prédit]`. Diagonale = bonnes réponses ; rappel d'une classe = diagonale / somme de sa ligne. Remplissage sans boucle : numéroter les cases `vrai * 5 + prédit`, puis `torch.bincount(codes, minlength=25).reshape(5, 5)`.
 - **Accuracy équilibrée** = moyenne des rappels par classe. Sur val (20 000 `car` sur 23 856) : un modèle qui répond toujours " car " aurait 84 % d'accuracy, mais 20 % d'accuracy équilibrée.
 - **Essai rapide (`LIMIT_BATCHES`)** : val n'est pas mélangé et rangé par classe, donc 20 lots = que des `car` : accuracy sans intérêt et accuracy équilibrée `nan` (0 / 0 pour les classes absentes). Normal ; disparaît sur val complet. `None` désactive la limite, pas `0`.
+- **Classe prédite = `logits.argmax(dim=1)`** : les logits sont `(images, classes)`, on cherche le maximum le long des classes -> forme `(N,)`, comme `labels`. Sans `dim`, `argmax` aplatit tout et renvoie un seul nombre ; `dim=0` donne, pour chaque classe, l'image au plus grand score. Vérifier avec `.shape`.
+- **Une proportion sur des tenseurs** : `(pred == labels).float().mean().item()` (booléens -> 0/1 -> moyenne -> `float` Python).
+- **Méthodes du tenseur, pas fonctions Python** : `(a - b).abs().max()` travaille sur tous les éléments ; `max(abs(t))` (fonctions de base de Python) parcourt les lignes une par une et plante (`Boolean value of Tensor ... is ambiguous`).
+- **Tenseur <-> numpy** : `t.numpy()` (sur CPU, sans gradient : sous `torch.no_grad()`, sinon `Can't call numpy() on Tensor that requires grad`), `torch.from_numpy(a)` pour revenir. Un tableau numpy n'a pas de `.numpy()`.
+- **`nn.Parameter`, `register_buffer` ou simple attribut** : paramètre = appris par l'optimiseur ; buffer = fait partie du modèle sans être appris (`mean`/`std`, statistiques de BatchNorm) : il suit `.to("cuda")`, est sauvegardé dans le `state_dict` et écrit dans l'ONNX ; simple attribut = ni l'un ni l'autre (un tenseur resterait sur CPU).
+- **`eval()` sur le module le plus extérieur** : un module neuf est en mode `train`. `NormalizedModel(model).eval()` passe l'enveloppe **et** tout ce qu'elle contient en `eval` ; `model.eval()` puis `NormalizedModel(model)` laisse l'enveloppe en `train`.
+- **BatchNorm en `train` ou en `eval`** : les poids (gamma, beta) sont les mêmes ; seules la moyenne et la variance utilisées changent : celles du lot en cours (`train`) ou celles apprises, figées (`eval`). En `train`, la prédiction d'une image dépend des autres images du lot.
 
 ## Lightning
 
@@ -260,6 +273,33 @@ Les problèmes de cadence des vidéos BDD100K ont tous la même cause : la **cad
 | Poids | restent en 32 bits | convertis (int8 le plus souvent) |
 | But | entraîner plus vite, moins de mémoire | modèle plus petit et plus rapide |
 | Score | inchangé en principe | petite perte possible |
+
+### LightningCLI (configurations YAML)
+
+- **Le principe** : `LightningCLI` lit les paramètres de `__init__` (`LitClassifier`, `VehicleDataModule`) et du `Trainer`, et en fait des options réglables dans un YAML (sections `trainer:`, `model:`, `data:`) ou en ligne de commande (`--model.lr 0.0003`). Un objet complet (logger, callback) s'écrit `class_path` + `init_args`.
+- **Les types de `__init__` sont obligatoires** (`lr: float`, `root: Path`) : les valeurs arrivent en texte, le type sert à les convertir et à les vérifier dès le lancement (`--model.lr abc` refusé avant de charger les données).
+- **Empiler les configs** : `--config base.yaml --config essai_rapide.yaml`. Chacune écrase la précédente, la ligne de commande écrase tout. Une expérience = un petit YAML qui ne contient que ce qui change. Pièges : une **liste** (callbacks) est remplacée, pas complétée ; changer de `class_path` fait perdre les `init_args` de la base.
+- **`--print_config`** : affiche la config finale (après empilement, avec les valeurs par défaut) sans rien lancer.
+- **`config.yaml` dans `lightning_logs/version_<n>/`** : la config finale du run. Pour savoir dans 3 mois comment un modèle a été entraîné, et le relancer à l'identique : `--config .../version_<n>/config.yaml`.
+- **`EarlyStopping` arrête sans prévenir** : aucun message. Si `max_epochs` est atteint, Lightning écrit `max_epochs=10 reached`. Un log qui s'arrête avant, sans ce message = arrêt anticipé (ou encore en cours : `ps aux | grep cli.py`).
+- **Un nouveau run écrase `best.ckpt`** (`enable_version_counter: false`) : copier le checkpoint à garder avant de relancer avec le même `base.yaml`.
+- **LightningCLI ou Hydra** : LightningCLI est intégré à Lightning, presque rien à écrire. Hydra (indépendant de Lightning) demande d'écrire son `train.py` (`@hydra.main`, `instantiate`), mais compose des groupes de configs (`model=resnet data=bdd`) et lance des **balayages** (*sweeps* : un run par combinaison d'hyperparamètres, `--multirun lr=1e-3,1e-4`). Balayage en grille (toutes les combinaisons), aléatoire, ou bayésien (Optuna choisit les essais suivants d'après les résultats).
+
+### DDP (plusieurs GPU)
+
+- **Lancer** : `--trainer.devices 2 --trainer.strategy ddp`. Un **processus par GPU**, qui exécute tout le script : les messages de démarrage s'affichent en double (`GLOBAL_RANK: 0` et `1`).
+- **`batch_size` est par GPU** : 128 par GPU = **256 images par pas** (*batch effectif*), donc deux fois moins de pas par époque (211 au lieu de 422). Les gradients des deux GPU sont moyennés à chaque pas (*all-reduce*) : c'est pourquoi ce n'est pas tout à fait 2 fois plus rapide (16 s au lieu de 29 s).
+- **`lr` et batch effectif** : règle empirique linéaire, lot x2 -> `lr` x2, souvent avec un *warmup*. Point de départ à vérifier par une expérience, pas une loi.
+- **Métriques justes en DDP** : `torchmetrics` additionne les compteurs des GPU, puis calcule une fois (exactement le résultat sur 1 GPU). Un simple tenseur (`val_loss`) n'est synchronisé qu'avec `self.log(..., sync_dist=True)` ; sans, c'est la valeur d'un seul GPU. À mettre tout le temps (sans effet sur 1 GPU), surtout si un callback le surveille.
+
+## ONNX
+
+- **Un fichier ONNX = le graphe de calcul + les poids**, sans Python ni PyTorch : DeepStream, TensorRT ou `onnxruntime` l'exécutent. Le fichier **est** le produit : c'est pour ça que `export_onnx` écrit un chemin au lieu de renvoyer un objet.
+- **L'export trace un exemple** : `torch.onnx.export(model, example, path, ...)` fait passer `example` dans le modèle et enregistre les opérations. Les valeurs de l'exemple n'importent pas (`torch.rand`), sa **forme** fige celle du fichier.
+- **Les arguments** : `input_names` / `output_names` (les noms pour appeler le modèle, `{"input": ...}`) ; `dynamic_axes={"input": {0: "batch"}, ...}` (dimension 0 libre, sinon lot de 1 seulement) ; `opset_version=17` (version des opérations ONNX, que le lecteur doit connaître) ; `dynamo=False` (l'exporteur classique, celui qui comprend `dynamic_axes`). Modèle en `eval()` avant.
+- **La normalisation dans le fichier** (`NormalizedModel`) : DeepStream n'a qu'un facteur d'échelle (`net-scale-factor`) pour les 3 canaux, il ne sait pas diviser par un écart-type par canal. Le fichier reçoit des images en 0...1 ; DeepStream divise juste par 255. Pour comparer avec un DataLoader qui normalise : défaire avec `images * std + mean` (`std`, `mean` en forme `(1, 3, 1, 1)`).
+- **`onnxruntime`** : `session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])`, puis `session.run(None, {"input": images})[0]` (une liste, une sortie par nom). Des tableaux numpy en `float32`, pas des tenseurs. En production, créer la session **une fois** et appeler `run` en boucle : charger le fichier coûte du temps.
+- **Vérifier un export** : écart maximal des logits (~ 1e-5 : arrondis `float32`, opérations dans un autre ordre, normal), part de classes identiques (100 %), même accuracy. Sur de vraies images de val **tirées au hasard** (la val est rangée par classe) avec le vrai modèle, en plus du test sur images aléatoires et modèle non entraîné. `onnx.checker.check_model(onnx.load(path))` vérifie que le fichier est valide.
 
 ## Tests (pytest)
 

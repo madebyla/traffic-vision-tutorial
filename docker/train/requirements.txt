@@ -1,5 +1,6 @@
 # torch et torchvision sont deja dans l'image de base.
 lightning==2.5.1
+jsonargparse[signatures]==4.37.0  # pour LightningCLI (#5)
 torchmetrics==1.7.1
 mlflow==2.22.0
 onnx==1.17.0

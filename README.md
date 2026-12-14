@@ -121,9 +121,14 @@ Entraînement (dans le Dev Container) :
 
 | Commande | Effet |
 |---|---|
-| `pytest -v` | tests (`Dataset` et entraînement éclair Lightning, sur de fausses images) |
+| `pytest -v` | tests (`Dataset`, entraînement éclair Lightning, export ONNX, sur de fausses images) |
 | `python scripts/pytorch/train.py` | fine-tuning d'un ResNet-18 avec une boucle PyTorch écrite à la main, 1 GPU -> `/work/models/pytorch/best.pt` |
 | `python scripts/lightning/train.py` | le même fine-tuning avec Lightning (arrêt anticipé, précision réglée par `PRECISION`) -> `/work/models/lightning/best.ckpt`, métriques dans `lightning_logs/version_<n>/metrics.csv` |
+| `python scripts/lightning/cli.py fit --config configs/base.yaml` | le même entraînement, réglé par un YAML (`LightningCLI`) -> `/work/models/cli/best.ckpt` et `lightning_logs/version_<n>/config.yaml` |
+| `... --config configs/base.yaml --config configs/essai_rapide.yaml` | essai rapide : les YAML s'empilent, chacun écrase le précédent |
+| `... --config configs/base.yaml --print_config` | affiche la config finale sans rien lancer |
+| `... --config configs/base.yaml --trainer.devices 2 --trainer.strategy ddp` | entraînement sur 2 GPU (une option en ligne de commande écrase les YAML) |
+| `python scripts/onnx/export.py` | exporte `/work/models/cli/best.ckpt` en ONNX (normalisation incluse) -> `/work/models/onnx/vehicle_classifier.onnx`, et le compare à PyTorch sur 256 images de val |
 
 Les poids pré-entraînés de `torchvision` sont lus dans `/work/torch/hub/checkpoints` (`TORCH_HOME`). Le serveur ne peut pas les télécharger : les récupérer sur le PC (voir [scripts/pytorch/EXERCICES.md](scripts/pytorch/EXERCICES.md), exercice 0).
 
@@ -168,6 +173,13 @@ Les petites astuces au fil de l'eau sont dans [ASTUCES.md](ASTUCES.md).
 - Score sur val (meilleur modèle, arrêt après 7 époques) : accuracy équilibrée 81,4 % (`32-true`) et 82,3 % (`16-mixed`), contre 79,1 % au #3. L'écart vient surtout du nombre d'époques et du hasard de l'entraînement ; `motor` reste la classe la plus faible (69 à 73 %).
 
 ### J3 : Passage à l'échelle et MLflow
+
+**Configurations YAML et export ONNX** (détail dans [scripts/onnx/EXERCICES.md](scripts/onnx/EXERCICES.md)) :
+- `LightningCLI` sort les réglages du code : un entraînement se lance avec un YAML, sans toucher au code. Une expérience = un petit YAML empilé sur `base.yaml` ; le `config.yaml` écrit dans le dossier du run permet de le refaire à l'identique.
+- Le fichier ONNX contient le graphe et les poids, sans Python : c'est ce que DeepStream chargera au J4. La normalisation ImageNet est dedans, car DeepStream n'a qu'un facteur d'échelle pour les 3 canaux.
+- L'export trace un exemple : modèle en `eval()`, taille de lot libre grâce à `dynamic_axes`.
+- Vérification sur 256 images de val tirées au hasard : écart maximal de 1,3e-5 entre les logits PyTorch et ONNX, 100 % de classes identiques, même accuracy (89,8 %).
+- DDP sur 2 GPU : 16 s par époque au lieu de 29 s. `batch_size` est par GPU (256 images par pas), et les métriques `torchmetrics` restent exactes ; `val_loss` demande `sync_dist=True`.
 
 ### J4 : DeepStream
 
