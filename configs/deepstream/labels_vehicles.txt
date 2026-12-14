@@ -1,0 +1,1 @@
+TODO exercice 3 : remplacer cette ligne par les 5 classes du classifieur, dans l ordre de CLASSES, separees par ; (une seule ligne, sans guillemets ni espaces)

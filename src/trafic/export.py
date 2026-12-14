@@ -10,11 +10,12 @@ diviser chaque canal par un ecart-type different. Il lui suffira de diviser par 
 from pathlib import Path
 
 import numpy as np
+import onnx
 import onnxruntime as ort
 import torch
 from torch import nn
 
-from trafic.data import IMG_SIZE, MEAN, STD
+from trafic.data import CLASSES, IMG_SIZE, MEAN, STD
 
 
 class NormalizedModel(nn.Module):
@@ -61,4 +62,31 @@ def run_onnx(path: Path, images: np.ndarray) -> np.ndarray:
     # session.run(None, {"input": images}) renvoie une liste avec une sortie par nom de sortie : prendre la premiere.
     # Pieges : onnxruntime veut des tableaux numpy, pas des tenseurs torch ; en float32 (pas float64) ;
     # session.run renvoie toujours une liste, meme avec une seule sortie.
+    raise NotImplementedError
+
+
+def add_softmax(src: Path, dst: Path) -> None:
+    """
+    Copie le fichier ONNX src dans dst en ajoutant une couche Softmax a la sortie (#7) :
+    la sortie s'appelle "probs", de forme (lot, nombre de classes), et donne des probabilites
+    (positives, de somme 1 pour chaque image) au lieu des logits. L'entree ne change pas.
+
+    Pourquoi : le classifieur de DeepStream (nvinfer) lit la sortie comme des probabilites et compare la plus grande
+    a classifier-threshold. Il n'applique pas de softmax lui-meme : avec des logits, le seuil n'a pas de sens.
+    """
+    # TODO (exercice 1)
+    # 1. model = onnx.load(src), puis graph = model.graph ; la sortie actuelle s'appelle graph.output[0].name ("logits")
+    # 2. un noeud Softmax qui lit "logits" et produit "probs" :
+    #    onnx.helper.make_node("Softmax", inputs=[...], outputs=["probs"], axis=...), ajoute au graphe avec graph.node.append(...)
+    # 3. declarer "probs" comme sortie, a la place de "logits" :
+    #    del graph.output[:] (vide la liste des sorties), puis graph.output.append(
+    #        onnx.helper.make_tensor_value_info("probs", onnx.TensorProto.FLOAT, ["batch", len(CLASSES)]))
+    # 4. onnx.checker.check_model(model), puis onnx.save(model, dst) (creer dst.parent avant, comme dans export_onnx)
+    # Pieges : axis = la dimension des classes, pas celle du lot (forme (lot, classes)) ; garder le nom "batch"
+    # pour la dimension libre ; "logits" ne disparait pas, il devient un resultat intermediaire du graphe.
+    # Pieges rencontres :
+    # - graph.output n'est pas une liste de noeuds : ce sont les sorties declarees (nom, type, forme). Les noeuds sont
+    #   relies par les NOMS des tenseurs : le Softmax lit le texte "logits" ;
+    # - .name est un attribut (un texte), pas une fonction : pas de parentheses ;
+    # - inputs attend une LISTE de noms : un texte seul serait lu lettre par lettre ("l", "o", "g"...).
     raise NotImplementedError

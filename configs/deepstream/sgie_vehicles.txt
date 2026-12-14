@@ -1,0 +1,58 @@
+# Config nvinfer de ton classifieur, en classifieur secondaire (SGIE) : il recoit les boites du detecteur, decoupe
+# chaque vehicule dans l'image, le prepare et le classe. Utilisee par [secondary-gie0] de configs/deepstream/app.txt.
+# Modele de depart : samples/configs/deepstream-app/config_infer_secondary_vehicletypes.txt
+#
+# Le point cle : DeepStream doit preparer chaque decoupe EXACTEMENT comme a l'entrainement (build_transforms(train=False),
+# src/trafic/data.py), sinon le score s'effondre sans aucune erreur. nvinfer calcule, pour chaque pixel :
+#     entree = net-scale-factor x (pixel - offsets)
+# Ton ONNX contient deja la normalisation ImageNet (NormalizedModel, #5) : il attend des valeurs 0...1.
+
+[property]
+gpu-id=0
+# Le fichier prepare a l'exercice 1 (avec la softmax)
+onnx-file=/work/models/deepstream/vehicle_classifier.onnx
+# TODO (exercice 4) : le moteur TensorRT construit au 1er lancement, pour ne pas le reconstruire a chaque fois.
+# Son nom est affiche dans le log (" serialize cuda engine to file: ... ") et il est range a cote de l'ONNX.
+#model-engine-file=/work/models/deepstream/...
+# Les noms des classes. Chemin relatif = relatif au dossier de ce fichier (configs/deepstream/).
+labelfile-path=labels_vehicles.txt
+batch-size=16
+# 0 = FP32, 1 = INT8, 2 = FP16 (precision de calcul de TensorRT, a l'inference)
+network-mode=2
+# Un classifieur (et non un detecteur), en mode secondaire (2) : il travaille sur des objets, pas sur l'image entiere
+is-classifier=1
+process-mode=2
+classifier-type=vehicletype5
+gie-unique-id=2
+# Le detecteur dont il lit les boites (son gie-unique-id dans app.txt)
+operate-on-gie-id=1
+# 0 = classer l'objet a chaque fois qu'il est redemande ; 1 = en tache de fond, avec le suivi (bonus)
+classifier-async-mode=0
+
+# TODO (exercice 3) : la preparation des decoupes, a traduire depuis build_transforms(train=False) et l'ONNX du #5.
+# - net-scale-factor : le facteur qui ramene les pixels 0...255 vers 0...1 (ecrire la valeur decimale, pas une division) ;
+# - model-color-format : l'ordre des couleurs attendu par le modele (0 = RGB, 1 = BGR, 2 = gris) ;
+# - maintain-aspect-ratio : 0 = etirer la decoupe a 224 x 224, 1 = garder les proportions et completer (bandes noires).
+#   Que faisait T.Resize((IMG_SIZE, IMG_SIZE)) a l'entrainement ?
+# Pieges : pas d'offsets (la moyenne est deja soustraite dans l'ONNX : la mettre ici la soustrairait deux fois) ;
+# une erreur RGB/BGR ne plante pas, elle donne juste de mauvaises classes.
+# Pieges rencontres : net-scale-factor est un MULTIPLICATEUR (pas 255), ecrit avec toutes ses decimales (0.0039 ne
+# donne pas exactement 1 pour un pixel a 255) ; model-color-format = ce qu'attend le MODELE (3 canaux), pas le
+# format des images dans le pipeline ; maintain-aspect-ratio vaut 0 ou 1, pas une taille.
+net-scale-factor=...
+model-color-format=...
+maintain-aspect-ratio=...
+
+# TODO (exercice 3) : quels objets classer.
+# - operate-on-class-ids : les classes du DETECTEUR (0=car 1=bicycle 2=person 3=road_sign) qui peuvent etre un de tes
+#   5 vehicules, separees par ; (une moto peut sortir du detecteur en car ou en bicycle) ;
+# - input-object-min-width / input-object-min-height : la plus petite boite gardee au #2 (scripts/data/build_csv.py) :
+#   en dessous, le modele n'a jamais vu d'exemple ;
+# - classifier-threshold : la probabilite minimale pour afficher la classe (sinon pas d'etiquette). Une valeur entre 0 et 1.
+# Pieges rencontres : operate-on-class-ids ne cache pas les autres boites du detecteur, il dit seulement lesquelles
+# sont classees ; un pieton classe serait forcement un de tes 5 vehicules. Aucune 2e etiquette sur la video :
+# essayer classifier-threshold=0 (le seuil s'applique apres le modele : pas de moteur a reconstruire).
+operate-on-class-ids=...
+input-object-min-width=...
+input-object-min-height=...
+classifier-threshold=...
