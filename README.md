@@ -130,6 +130,15 @@ Entraînement (dans le Dev Container) :
 | `... --config configs/base.yaml --trainer.devices 2 --trainer.strategy ddp` | entraînement sur 2 GPU (une option en ligne de commande écrase les YAML) |
 | `python scripts/onnx/export.py` | exporte `/work/models/cli/best.ckpt` en ONNX (normalisation incluse) -> `/work/models/onnx/vehicle_classifier.onnx`, et le compare à PyTorch sur 256 images de val |
 
+Suivi d'expériences MLflow (dans le Dev Container ; interface sur le PC : onglet *Ports* de VS Code, port 5000) :
+
+| Commande | Effet |
+|---|---|
+| `python -c "import mlflow; print(mlflow.search_experiments())"` | vérifie que le conteneur `train` joint le serveur MLflow |
+| `python scripts/lightning/cli.py fit --config configs/base.yaml --config configs/mlflow.yaml --trainer.logger.init_args.run_name reference` | entraînement enregistré dans MLflow (expérience `vehicle_classifier`) : paramètres, métriques, `config.yaml`, modèle ONNX et `best_val_balanced_acc` |
+| `... --config configs/base.yaml --config configs/mlflow.yaml --config configs/poids_classes.yaml --trainer.logger.init_args.run_name ponderation` | la même expérience avec la perte pondérée par classe |
+| `python scripts/mlflow/class_weights.py` | nombre d'images par classe et poids à recopier dans `configs/poids_classes.yaml` |
+
 Les poids pré-entraînés de `torchvision` sont lus dans `/work/torch/hub/checkpoints` (`TORCH_HOME`). Le serveur ne peut pas les télécharger : les récupérer sur le PC (voir [scripts/pytorch/EXERCICES.md](scripts/pytorch/EXERCICES.md), exercice 0).
 
 La machine est partagée : `docker compose down` n'arrête que les conteneurs de ce projet. Ne jamais redémarrer Docker ni toucher aux conteneurs des autres.
@@ -180,6 +189,13 @@ Les petites astuces au fil de l'eau sont dans [ASTUCES.md](ASTUCES.md).
 - L'export trace un exemple : modèle en `eval()`, taille de lot libre grâce à `dynamic_axes`.
 - Vérification sur 256 images de val tirées au hasard : écart maximal de 1,3e-5 entre les logits PyTorch et ONNX, 100 % de classes identiques, même accuracy (89,8 %).
 - DDP sur 2 GPU : 16 s par époque au lieu de 29 s. `batch_size` est par GPU (256 images par pas), et les métriques `torchmetrics` restent exactes ; `val_loss` demande `sync_dist=True`.
+
+**Suivi d'expériences MLflow** (détail dans [scripts/mlflow/EXERCICES.md](scripts/mlflow/EXERCICES.md)) :
+- Passer au suivi MLflow = changer le logger dans un YAML : `self.log` et `save_hyperparameters` deviennent métriques et paramètres du run, sans toucher au modèle. Ce que le logger n'envoie pas (la config, le modèle) s'ajoute à la main, sur le seul processus de rang 0 en DDP.
+- Chaque run doit se suffire à lui-même : le modèle est exporté en ONNX juste après `fit` et rangé dans son run, car tous les runs écrasent le même `best.ckpt`. Le Model Registry ajoute un catalogue de versions, avec un alias (`champion`) qui désigne le modèle en service.
+- L'interface affiche la **dernière** époque, pas le modèle exporté : comparer deux runs dessus a d'abord donné +31 pts sur `motor` au lieu de +19. Les vraies valeurs se relisent dans l'historique des métriques, à l'époque du meilleur `val_balanced_acc`.
+- Perte pondérée (`N / (K x n_classe)`, poids de 0,54 pour `car` à 6,3 pour `motor`) : `val_balanced_acc` 0,806 -> 0,830 ; `motor` 66 % -> 85 %, `bus` 76 % -> 79 % ; prix : `car` 91 % -> 87,5 %, `val_acc` 89,4 % -> 86,3 %. `val_loss` n'est plus comparable entre les deux runs. Modèle retenu pour DeepStream : le pondéré, plus équilibré entre les classes.
+- Un seul run par réglage ne prouve pas grand-chose : il faudrait plusieurs graines et un écart nettement plus grand que leur dispersion. `lr` doublé sur le run pondéré : 0,80 contre 0,83, courbe de `val_loss` plus irrégulière (une seule graine).
 
 ### J4 : DeepStream
 

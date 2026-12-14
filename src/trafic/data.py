@@ -40,6 +40,27 @@ def build_transforms(train: bool) -> T.Compose:
     return T.Compose(steps)
 
 
+def class_weights(root: Path = CROPS_DIR, split: str = "train") -> list[float]:
+    """
+    Un poids par classe, dans l'ordre de CLASSES, pour une perte ponderee (#6) :
+    poids = N / (K x n_classe), avec N le nombre total d'images du split, K le nombre de classes
+    et n_classe le nombre d'images de la classe (fichiers .jpg de root / split / <classe>).
+    Classes de meme taille -> tous les poids valent 1 ; une classe 2 fois plus rare pese 2 fois plus.
+    """
+    # (exercice 3)
+    # 1. compter les .jpg de chaque classe : une liste de 5 nombres, dans l'ordre de CLASSES
+    #    (comme dans VehicleDataset : root / split / cls, .glob("*.jpg"))
+    nb_per_cls = list()
+    for cls in CLASSES:
+        folder = Path(root / split / cls)
+        nb_per_cls.append(sum(1 for f in folder.rglob("*.jpg") if f.is_file()))
+    # 2. N = leur somme, K = len(CLASSES), puis un poids par classe avec la formule de la docstring
+    # Pieges : renvoyer des float Python (pas des tenseurs) : ils iront dans un YAML et dans MLflow ;
+    # len(...) sur un glob : il faut d'abord en faire une liste.
+    N = sum(nb_per_cls)
+    K=len(CLASSES)
+    return [N / (K * n) for n in nb_per_cls]
+
 class VehicleDataset(Dataset):
     """Les decoupes d'un split. dataset[i] renvoie (image transformee, numero de la classe)."""
 

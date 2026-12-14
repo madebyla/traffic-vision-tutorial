@@ -12,19 +12,27 @@ Usage :
     python scripts/lightning/cli.py fit --config configs/base.yaml --print_config   (affiche la config finale, sans lancer)
     python scripts/lightning/cli.py validate --config configs/base.yaml --ckpt_path /work/models/cli/best.ckpt
 
-Resultat : /work/models/cli/best.ckpt, et dans /work/models/cli/lightning_logs/version_<n>/ les metriques
-(metrics.csv) et la configuration complete utilisee (config.yaml), pour savoir comment le modele a ete obtenu.
+Avec MLflow (#6), en ajoutant configs/mlflow.yaml :
+    python scripts/lightning/cli.py fit --config configs/base.yaml --config configs/mlflow.yaml \
+        --trainer.logger.init_args.run_name reference
+
+Resultat : /work/models/cli/best.ckpt, et selon le logger :
+- CSVLogger : /work/models/cli/lightning_logs/version_<n>/ (metrics.csv et config.yaml) ;
+- MLFlowLogger : un run dans MLflow (parametres, metriques, config.yaml, et le modele ONNX apres fit).
 """
 
 import torch
 from lightning.pytorch.cli import LightningCLI
 
 from trafic.lit import LitClassifier, VehicleDataModule
+from trafic.tracking import MlflowSaveConfigCallback, log_onnx
 
 
 def main():
     torch.set_float32_matmul_precision("high")  # comme dans train.py (coeurs Tensor)
-    LightningCLI(LitClassifier, VehicleDataModule)
+    cli = LightningCLI(LitClassifier, VehicleDataModule, save_config_callback=MlflowSaveConfigCallback)
+    if cli.subcommand == "fit":
+        log_onnx(cli.trainer)  # ne fait rien sans MLFlowLogger
 
 
 if __name__ == "__main__":

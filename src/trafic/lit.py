@@ -53,16 +53,24 @@ class LitClassifier(L.LightningModule):
     Lightning se charge du reste (appareil, boucle, train/eval, no_grad, zero_grad, backward, step).
     """
 
-    def __init__(self, lr: float = 1e-3, pretrained: bool = True):
+    def __init__(self, lr: float = 1e-3, pretrained: bool = True, class_weights: list[float] | None = None):
         super().__init__()
-        # Range lr et pretrained dans self.hparams, et les enregistre dans le checkpoint :
+        # Range lr, pretrained et class_weights dans self.hparams, et les enregistre dans le checkpoint :
         # le modele pourra etre recree a l'identique depuis le fichier (#5, export ONNX).
+        # Avec MLFlowLogger (#6), ils deviennent aussi les parametres du run.
         self.save_hyperparameters()
         num_classes = len(CLASSES)
 
         # (exercice 2) : self.model (build_model) et self.loss_fn (la perte du #3)
         self.model = build_model(num_classes, self.hparams.pretrained)
-        self.loss_fn = nn.CrossEntropyLoss()
+        # (#6, exercice 3) : une perte ponderee quand class_weights est donne (None = pas de ponderation),
+        # avec l'argument weight de nn.CrossEntropyLoss : un tenseur d'un poids par classe (torch.tensor(...)).
+        # Pieges : pas de .to(device) : la perte range weight comme un buffer (register_buffer, #5), il suit le modele
+        # sur le GPU ; une liste vide ou None = pas de ponderation (if class_weights: ...).
+        if class_weights is not None:
+            self.loss_fn = nn.CrossEntropyLoss(weight=torch.tensor(class_weights))
+        else:
+            self.loss_fn = nn.CrossEntropyLoss()
 
         # (exercice 2) : trois metriques de val avec torchmetrics, qui remplacent la matrice de confusion du #3 :
         # self.val_acc          : MulticlassAccuracy(num_classes=..., average="micro")  (bonnes reponses / total)
@@ -104,7 +112,9 @@ class LitClassifier(L.LightningModule):
         self.val_acc(preds, labels)
         self.val_balanced_acc(preds, labels)
         self.val_recall.update(preds, labels)
-        self.log("val_loss", val_loss, prog_bar=True)
+        # (#6, exercice 3) : sync_dist=True, pour qu'en DDP val_loss soit la moyenne des GPU et pas celle
+        # d'un seul (EarlyStopping la surveille). Sans effet sur 1 GPU.
+        self.log("val_loss", val_loss, prog_bar=True, sync_dist=True)
         self.log("val_acc", self.val_acc, prog_bar=True)
         self.log("val_balanced_acc", self.val_balanced_acc, prog_bar=True)
 
