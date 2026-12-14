@@ -25,6 +25,7 @@ Bloc-notes de ce que j'apprends au fil du projet.
 - **`~`** = mon dossier personnel, quel que soit son vrai chemin.
 - **`tail -1 fichier`** : dernière ligne ; **`tail -f fichier`** : suit le fichier en direct (Ctrl+C pour sortir). **`head -5`** : les 5 premières lignes.
 - **Lancer une commande longue en arrière-plan** : `nohup commande > ~/fichier.log 2>&1 &`. Elle continue même si la connexion SSH coupe ; on suit avec `tail -f ~/fichier.log`.
+- **Enchaîner des commandes** : `a && b` lance `b` seulement si `a` a réussi. En arrière-plan : `nohup sh -c "a && b" > fichier.log 2>&1 &`.
 - **`echo $?`** : code retour de la dernière commande (0 = succès).
 - **`mkdir -p dossier`** : crée aussi les dossiers intermédiaires, et ne râle pas si le dossier existe déjà.
 - **`mv ancien nouveau`** : renomme (ou déplace) un fichier.
@@ -158,3 +159,42 @@ Les problèmes de cadence des vidéos BDD100K ont tous la même cause : la **cad
 - **Tranches** : `liste[:10]` (10 premiers), `liste[-3:]` (3 derniers), `liste[::5]` (un sur 5).
 - **Hasard reproductible** : `random.seed(0)` puis `random.sample(sorted(liste), 10)`. L'ordre d'`iterdir()` est quelconque, pas aléatoire.
 - **Versions épinglées** (`==`) : une version peut ne pas exister (`onnxruntime-gpu==1.20.1`), et une dépendance non épinglée peut tout casser en sortant une nouvelle version (`sqlalchemy` 2.1 avec MLflow 2.22).
+- **Compréhension de liste** : `[n * n for n in nombres]` = une boucle qui construit une liste. Deux boucles : les `for` dans le même ordre que des boucles imbriquées, `[label for image in frames for label in image["labels"]]`. Filtre : `if ...` à la fin.
+- **Premier élément qui correspond** : `next(x for x in liste if condition)`, s'arrête dès qu'il trouve.
+- **Compter** : `Counter(liste)` (`from collections import Counter`), `.most_common()` pour trier. Une somme de booléens compte les `True` : `sum(b for b in ...) / len(...)` = une proportion.
+- **Clé absente ou `None`** : `d.get("labels") or []` donne toujours une liste, vide au pire. `for x in None` plante.
+- **`in` sur un dictionnaire teste les clés** : `"motor" in CLASSES`. Les valeurs : `CLASSES.values()`, les paires : `.items()`.
+- **`()` / `[]` / `{}`** : tuple (non modifiable, pas de `.append`), liste, dictionnaire (`d["cle"] = valeur`).
+- **Importer une fonction d'un script pour la tester** : `from build_csv import frame_to_rows` depuis son dossier. `if __name__ == "__main__":` empêche `main()` de se lancer à l'import.
+- **Dans un script, rien ne s'affiche sans `print`** (contrairement au Python interactif).
+
+### pandas
+
+- **Lire ou écrire** : `df[...]` à **droite** du `=` lit une copie (`df = df[condition]`, sinon le filtre est perdu) ; à **gauche** du `=`, on écrit dans `df` (`df["split"] = "train"`).
+- **Filtrer** : `df[condition]`. Combiner avec `&` (et), `|` (ou), `~` (non), **jamais `and` / `or`** (erreur `truth value of a Series is ambiguous`), et une parenthèse autour de chaque comparaison : `df[((df.x2 - df.x1) >= 32) & (df["occluded"] == False)]` (`&` passe avant `>=`).
+- **Modifier certaines lignes** : `df.loc[lignes, "colonne"] = valeur`, par exemple `df.loc[df["image"].isin(tirees), "split"] = "val"`.
+- **Tirage reproductible** : `pd.Series(liste).sample(frac=0.1, random_state=0)`. Valeurs distinctes d'une colonne : `df["image"].unique()`.
+- **Tableau croisé** : `pd.crosstab(df["class"], df["split"])`, avec les colonnes elles-mêmes, pas leurs noms.
+- **Paquets** : `for (split, cls), g in df.groupby(["split", "cls"]):` donne à chaque tour le nom du paquet et son petit tableau `g`.
+- **Recoller des tableaux** : ranger les morceaux dans une liste Python (`.append`, rapide), puis **un seul** `pd.concat(liste)` à la fin. `df.append` n'existe plus depuis pandas 2.0 (il recopiait tout le tableau à chaque ajout).
+- **`sample(n=...)` ne tire pas plus de lignes qu'il n'y en a** : `g.sample(n=min(len(g), 20000), random_state=0)`.
+- **Parcourir les lignes** : `for row in df.itertuples():` puis `row.x1`. Une colonne nommée `class` (mot réservé) se renomme au chargement : `.rename(columns={"class": "cls"})`. Valeur de la première ligne : `df["split"].iloc[0]`.
+- **Ensembles** : `set(df["image"])` = les valeurs sans doublons ; `a & b` = leur intersection, vide (`set()`, faux dans un test) si rien en commun. Sur deux colonnes pandas, `&` est un ET ligne par ligne, pas une intersection.
+
+### Images (PIL)
+
+- `img = Image.open(chemin)`, `largeur, hauteur = img.size` (dans cet ordre), `img.crop((gauche, haut, droite, bas))` avec **un seul** argument, un tuple d'entiers, puis `.save(chemin)`.
+- Une zone qui dépasse l'image est remplie de noir : borner avec `max(0, ...)` et `min(largeur, ...)`.
+- Ouvrir une image coûte cher (lecture sur le NAS + décodage du JPEG) ; la découper ne coûte presque rien : ouvrir une fois, découper tout ce qu'il faut.
+
+### Chemins (`pathlib`)
+
+- Assembler avec `/` : `OUT_DIR / split / cls / "nom.jpg"` (pas de `+` avec un `Path`). `Path("a/b.jpg").stem` = `"b"` (nom sans extension).
+- Insérer des valeurs dans un texte : `f"{stem}_{n}.jpg"`. Compter les fichiers d'un dossier : `len(list(dossier.iterdir()))`.
+
+## Données
+
+- **Découper les splits par image (ou par vidéo), jamais par objet** : deux découpes d'une même photo dans train et val = fuite, score trop optimiste.
+- **Trois splits** : train pour apprendre, val pour régler, test jamais regardé avant la note finale. Le test garde la répartition réelle des classes ; le plafond (`MAX_PER_CLASS`) ne s'applique qu'à train et val.
+- **Comparer deux comptages qui doivent concorder** (CSV <-> dossiers) : c'est ainsi qu'un `KEEP_TRUNCATED = False` oublié s'est vu.
+- **Déséquilibre** : 64 `car` pour 1 `bus` ; un modèle qui répond toujours " car " aurait 93 % de précision globale. Regarder le F1-score par classe.

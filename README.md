@@ -110,6 +110,13 @@ Scripts FFmpeg (dans le Dev Container) :
 | `python scripts/ffmpeg/prepare_clips.py` | 10 extraits de 15 s du split test (H.264, 1280 x 720, 30 i/s, NVENC) dans `/work/clips`, pour DeepStream |
 | `python scripts/ffmpeg/benchmark.py <video>` | compare `libx264` et NVENC (temps, taille, vitesse, SSIM) -> `/work/ffmpeg/benchmark/benchmark.csv` |
 
+Scripts de données (dans le Dev Container, à lancer dans cet ordre) :
+
+| Commande | Effet |
+|---|---|
+| `python scripts/data/build_csv.py` | annotations BDD100K -> `/work/data/vehicles.csv` (un véhicule par ligne, filtres, splits train / val / test) |
+| `python scripts/data/crop_vehicles.py` | une image par véhicule dans `/work/data/crops/<split>/<classe>/` (marge de 10 %, 20 000 au plus par classe en train et val) |
+
 La machine est partagée : `docker compose down` n'arrête que les conteneurs de ce projet. Ne jamais redémarrer Docker ni toucher aux conteneurs des autres.
 
 ## Ce que j'ai appris
@@ -125,6 +132,14 @@ Les petites astuces au fil de l'eau sont dans [ASTUCES.md](ASTUCES.md).
 - `-filter_complex` relie plusieurs entrées par des étiquettes (`[0:v]...[a]`), par exemple pour une mosaïque `xstack`.
 - Le GPU a des puces dédiées à la vidéo (NVENC / NVDEC), séparées des cœurs de calcul. NVENC est 2 fois plus rapide que `libx264` ici, avec le fichier le plus léger et une qualité proche (SSIM 0,965 contre 0,981), et surtout il libère le CPU (14 fois moins de calcul) : le bon choix sur une machine partagée.
 - Une mesure qui donne la même note à tout le monde est suspecte : la tester sur un cas dont on connaît la réponse (un encodage sans perte doit avoir un SSIM de 1).
+
+**Données** (détail dans [scripts/data/EXERCICES.md](scripts/data/EXERCICES.md)) :
+- BDD100K n'a que deux splits annotés : notre val est prélevé dans le train (10 %), et le val de BDD100K devient notre test, jamais regardé pendant les réglages.
+- Les splits se tirent **par image**, pas par véhicule : deux découpes d'une même photo dans train et val fausseraient le score de val.
+- Filtres : boîtes d'au moins 32 pixels (le filtre qui retire le plus, la moitié des véhicules) ; on garde les véhicules cachés ou coupés, car le classifieur en verra en vrai.
+- Le jeu est très déséquilibré (64 `car` pour 1 `bus`, 184 pour 1 `motor` en train) : on plafonne `car` et `truck` à 20 000 en train et val, mais pas en test, qui doit garder la répartition réelle. Il faudra juger le modèle classe par classe.
+- Résultat : environ 54 000 découpes en train, 24 000 en val et 55 000 en test (le test, non plafonné, est plus gros que le train à cause des voitures).
+- Comparer deux comptages qui doivent concorder (CSV et dossiers) a révélé un filtre resté actif par erreur.
 
 ### J2 : PyTorch, puis Lightning
 
