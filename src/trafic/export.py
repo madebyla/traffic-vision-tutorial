@@ -10,11 +10,12 @@ diviser chaque canal par un ecart-type different. Il lui suffira de diviser par 
 from pathlib import Path
 
 import numpy as np
+import onnx
 import onnxruntime as ort
 import torch
 from torch import nn
 
-from trafic.data import IMG_SIZE, MEAN, STD
+from trafic.data import CLASSES, IMG_SIZE, MEAN, STD
 
 
 class NormalizedModel(nn.Module):
@@ -66,3 +67,34 @@ def run_onnx(path: Path, images: np.ndarray) -> np.ndarray:
     images = np.asarray(images, dtype=np.float32)
     output = session.run(None, {"input": images})
     return output[0]
+
+
+def add_softmax(src: Path, dst: Path) -> None:
+    """
+    Copie le fichier ONNX src dans dst en ajoutant une couche Softmax a la sortie (#7) :
+    la sortie s'appelle "probs", de forme (lot, nombre de classes), et donne des probabilites
+    (positives, de somme 1 pour chaque image) au lieu des logits. L'entree ne change pas.
+
+    Pourquoi : le classifieur de DeepStream (nvinfer) lit la sortie comme des probabilites et compare la plus grande
+    a classifier-threshold. Il n'applique pas de softmax lui-meme : avec des logits, le seuil n'a pas de sens.
+    """
+    # (exercice 1)
+    # 1. model = onnx.load(src), puis graph = model.graph ; la sortie actuelle s'appelle graph.output[0].name ("logits")
+    model = onnx.load(src)
+    onnx_graph = model.graph
+    last_layer = onnx_graph.output[0].name # aka "logits"
+    # 2. un noeud Softmax qui lit "logits" et produit "probs" :
+    #    onnx.helper.make_node("Softmax", inputs=[...], outputs=["probs"], axis=...), ajoute au graphe avec graph.node.append(...)
+    softmax_node = onnx.helper.make_node("Softmax", inputs=[last_layer], outputs=["probs"], axis=1)
+    onnx_graph.node.append(softmax_node)
+    # 3. declarer "probs" comme sortie, a la place de "logits" :
+    #    del graph.output[:] (vide la liste des sorties), puis graph.output.append(
+    #        onnx.helper.make_tensor_value_info("probs", onnx.TensorProto.FLOAT, ["batch", len(CLASSES)]))
+    del onnx_graph.output[:] # vide la liste des sorties declarees
+    onnx_graph.output.append(onnx.helper.make_tensor_value_info("probs", onnx.TensorProto.FLOAT, ["batch", len(CLASSES)]))
+    # 4. onnx.checker.check_model(model), puis onnx.save(model, dst) (creer dst.parent avant, comme dans export_onnx)
+    # Pieges : axis = la dimension des classes, pas celle du lot (forme (lot, classes)) ; garder le nom "batch"
+    # pour la dimension libre ; "logits" ne disparait pas, il devient un resultat intermediaire du graphe.
+    onnx.checker.check_model(model)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    onnx.save(model, dst)

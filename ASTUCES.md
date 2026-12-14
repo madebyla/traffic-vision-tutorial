@@ -16,6 +16,8 @@ Bloc-notes de ce que j'apprends au fil du projet.
 - **Docker n'existe pas dans le conteneur** : les commandes `docker compose` se tapent dans un terminal SSH sur le serveur.
 - **Un seul VS Code suffit** : dans la fenêtre du Dev Container, `Ctrl+Shift+P` -> *Terminal: Create New Integrated Terminal (Local)* (ou la flèche v à côté du **+** du panneau Terminal -> *New Terminal (Local)*) ouvre un terminal sur le PC, puis `ssh identifiant@serveur` -> on est sur le serveur, à côté du terminal du conteneur.
 - **`Failed to initialize NVML: Unknown Error` dans le conteneur** (et `torch.cuda.is_available()` = `False`, `Appareil : cpu`) : le conteneur a perdu l'accès aux GPU après un rechargement de la configuration du serveur. Si `nvidia-smi` marche sur le serveur : `docker compose up -d --force-recreate train`, puis *Reload Window* dans VS Code. Ne pas exporter `CUDA_VISIBLE_DEVICES` à la main : le conteneur ne voit déjà que nos 2 GPU, numérotés 0 et 1.
+- **Le conteneur `deepstream`** : il ne démarre qu'avec son profil, `docker compose --profile deepstream up -d deepstream` (même panne NVML, ou `cudaErrorNoDevice` suivi de `Failed to parse group property` et `/dev/v4l2-nvenc` : ajouter `--force-recreate`). Un shell dedans : `docker compose exec deepstream bash` (prompt `root@...:/workspace#`) ; `exit` (ou `Ctrl+D`) quitte le shell sans arrêter le conteneur, qui tourne `sleep infinity`.
+- **Créer les dossiers de `/work` depuis le Dev Container**, pas depuis `deepstream` : ce conteneur tourne en `root`, et un dossier créé par root ne se modifie plus depuis `train` (`Permission denied`). Rattraper : `docker compose exec deepstream chown $(id -u):$(id -g) /work/...` depuis le terminal SSH (`$(id -u)` est calculé sur le serveur).
 
 ## Réseau
 
@@ -185,6 +187,8 @@ Les problèmes de cadence des vidéos BDD100K ont tous la même cause : la **cad
 - **Boucler sur les éléments, pas sur les indices** : `for i in range(len(l))` puis `l[i]` se remplace presque toujours par `for x in l` (ou `enumerate` si le numéro sert vraiment). Avec une compréhension de liste, `weights = [N / (K * n) for n in comptes]` remplace `list()` + `.append` dans une boucle.
 - **Une liste ne se divise pas** : `[3, 6] / 2` -> `TypeError`. Python pur n'applique pas une opération à chaque élément (numpy et torch, si) : compréhension de liste.
 - **Compter sans construire de liste** : `sum(1 for f in dossier.glob("*.jpg"))`. `len(dossier.glob(...))` plante : un `glob` se parcourt, il n'a pas de longueur.
+- **Une erreur qui ne correspond pas à la ligne affichée** : Python affiche la ligne en relisant le fichier **au moment de l'erreur**, mais il exécute la version lue **au lancement**. Fichier enregistré pendant que le script tournait -> l'erreur vient de l'ancienne version. Relancer.
+- **Attribut ou méthode** : `x.name` est une valeur, `x.name(...)` l'appelle comme une fonction (`'str' object is not callable` si c'est un texte).
 
 ### pandas
 
@@ -208,6 +212,7 @@ Les problèmes de cadence des vidéos BDD100K ont tous la même cause : la **cad
 ### Chemins (`pathlib`)
 
 - Assembler avec `/` : `OUT_DIR / split / cls / "nom.jpg"` (pas de `+` avec un `Path`). `Path("a/b.jpg").stem` = `"b"` (nom sans extension).
+- Un texte n'est pas un `Path` : `"a" / "b"` -> `TypeError`. Convertir d'abord : `Path(texte) / "model.onnx"`. Trouver un fichier sans connaître son nom : `next(Path(d).glob("*.onnx"))` (le premier trouvé).
 - Insérer des valeurs dans un texte : `f"{stem}_{n}.jpg"`. Compter les fichiers d'un dossier : `len(list(dossier.iterdir()))`.
 
 ## Données
@@ -308,6 +313,9 @@ Les problèmes de cadence des vidéos BDD100K ont tous la même cause : la **cad
 - **La normalisation dans le fichier** (`NormalizedModel`) : DeepStream n'a qu'un facteur d'échelle (`net-scale-factor`) pour les 3 canaux, il ne sait pas diviser par un écart-type par canal. Le fichier reçoit des images en 0...1 ; DeepStream divise juste par 255. Pour comparer avec un DataLoader qui normalise : défaire avec `images * std + mean` (`std`, `mean` en forme `(1, 3, 1, 1)`).
 - **`onnxruntime`** : `session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])`, puis `session.run(None, {"input": images})[0]` (une liste, une sortie par nom). Des tableaux numpy en `float32`, pas des tenseurs. En production, créer la session **une fois** et appeler `run` en boucle : charger le fichier coûte du temps.
 - **Vérifier un export** : écart maximal des logits (~ 1e-5 : arrondis `float32`, opérations dans un autre ordre, normal), part de classes identiques (100 %), même accuracy. Sur de vraies images de val **tirées au hasard** (la val est rangée par classe) avec le vrai modèle, en plus du test sur images aléatoires et modèle non entraîné. `onnx.checker.check_model(onnx.load(path))` vérifie que le fichier est valide.
+- **Le graphe ONNX** : des **nœuds** (une opération chacun) reliés par les **noms** des tenseurs qu'ils lisent et écrivent. `graph.output` n'est pas un nœud : c'est la liste des sorties déclarées (nom, type, forme) ; `graph.output[0].name` = `"logits"`.
+- **Ajouter une couche sans PyTorch** : `graph.node.append(onnx.helper.make_node("Softmax", inputs=["logits"], outputs=["probs"], axis=1))`, puis `del graph.output[:]` et `graph.output.append(onnx.helper.make_tensor_value_info("probs", onnx.TensorProto.FLOAT, ["batch", 5]))`. `inputs` est une **liste** (un texte seul serait lu lettre par lettre). `"logits"` reste dans le graphe, comme résultat intermédiaire.
+- **Softmax** : `p_i = exp(z_i) / sum exp(z_j)`. Logits (-inf...+inf, échelle propre au modèle) -> probabilités (0...1, somme 1). Elle ne change pas la classe prédite (même `argmax`). Indispensable pour DeepStream, qui compare la plus grande sortie à `classifier-threshold` sans appliquer de softmax.
 
 ## MLflow
 
@@ -320,7 +328,7 @@ Les problèmes de cadence des vidéos BDD100K ont tous la même cause : la **cad
 - **Voir des courbes** : expérience -> cocher les runs -> vue **Chart** (une carte par métrique, une courbe par run). La page *Compare* (*Parallel Coordinates*) ne montre que la **dernière** valeur. Bouton *Columns* : ajouter une métrique en colonne du tableau des runs.
 - **Dernière époque != meilleure époque** : l'interface affiche la dernière valeur de chaque métrique, alors que le modèle exporté est la meilleure époque (`EarlyStopping` coupe 3 époques après le meilleur `val_loss`). Comparer deux runs sur la dernière époque peut tromper (au #6 : `motor` +31 pts au lieu de +19). Les valeurs de la meilleure époque se relisent dans l'historique : `client.get_metric_history(run_id, nom)` donne une liste de `(step, valeur)` ; toutes les métriques de val d'une époque ont le même `step`.
 - **Model Registry** : un catalogue de modèles versionnés. Il faut un " modèle MLflow " (`mlflow.onnx.log_model(onnx.load(path), artifact_path=..., registered_model_name="vehicle_classifier")`, dans `with mlflow.start_run(run_id=run_id):`), pas un simple fichier (`log_artifact`). Une version du registre est un **pointeur** vers le dossier du run, pas une copie. `registered_model_name` crée une version **à chaque run**, essais compris.
-- **Alias** : un nom qui désigne **une seule** version (`champion`) ; le poser ailleurs le retire de l'ancienne. `client.set_registered_model_alias("vehicle_classifier", "champion", version=2)`, ou dans l'interface (*Models* -> version -> *Aliases*). On charge ensuite `models:/vehicle_classifier@champion` sans connaître le run. Les *stages* (`current_stage`, *Staging*/*Production*) sont l'ancien système, à ignorer ; les **tags** sont des étiquettes libres, plusieurs par version.
+- **Alias** : un nom qui désigne **une seule** version (`champion`) ; le poser ailleurs le retire de l'ancienne. `client.set_registered_model_alias("vehicle_classifier", "champion", version=2)`, ou dans l'interface (*Models* -> version -> *Aliases*). On charge ensuite `models:/vehicle_classifier@champion` sans connaître le run : `mlflow.artifacts.download_artifacts(artifact_uri="models:/vehicle_classifier@champion", dst_path=...)` renvoie le dossier téléchargé (un **texte**), qui contient `MLmodel` et `model.onnx`. Les *stages* (`current_stage`, *Staging*/*Production*) sont l'ancien système, à ignorer ; les **tags** sont des étiquettes libres, plusieurs par version.
 
 ### Comparer des runs
 
@@ -329,6 +337,26 @@ Les problèmes de cadence des vidéos BDD100K ont tous la même cause : la **cad
 - **Choisir un modèle dépend de l'usage** : compter des véhicules (surtout des voitures) -> `val_acc` ; repérer les motos ou traiter toutes les classes à égalité -> `val_balanced_acc` et le rappel de la classe visée.
 - **Un écart est-il réel ?** Un seul run par réglage ne suffit pas : relancer avec plusieurs graines (`seed_everything`), puis comparer les moyennes. L'écart n'est significatif que s'il dépasse nettement le bruit : environ 2 fois son incertitude sigma x sqrt(2/n) (sigma l'écart-type des scores, n le nombre de graines ; plutôt 2,8 fois avec 3 graines). Sur une classe rare, 1 point de rappel = quelques images.
 - **Lire une courbe de `val_loss`** : elle remonte à la fin de tous les runs = début du surapprentissage (ce que coupe `EarlyStopping`). Un `lr` trop grand se voit plutôt en dents de scie et par un minimum plus haut ; le signe direct est une `train_loss` qui oscille.
+
+## GStreamer et DeepStream
+
+- **Un pipeline GStreamer** = des **éléments** reliés par `!` : `gst-launch-1.0 videotestsrc num-buffers=60 ! videoconvert ! fakesink`. Une propriété s'écrit `nom=valeur` après l'élément. `fakesink` jette les images (tester sans écran ni fichier). `gst-inspect-1.0 <élément>` : ses propriétés et ses formats ; `gst-inspect-1.0 | grep nv` : les éléments DeepStream.
+- **Les caps** : le format échangé entre deux éléments (type, taille, cadence, format des pixels, mémoire). Chaque pad annonce ce qu'il accepte et GStreamer **négocie** ; un filtre de caps (`"video/x-raw(memory:NVMM),format=RGBA"`) impose le choix. Pas de format commun -> `not-negotiated`. Voir les caps choisies : `gst-launch-1.0 -v ... 2>&1 | grep "caps ="`.
+- **`memory:NVMM`** : l'image reste sur le GPU, du décodeur (`nvv4l2decoder`) à l'encodeur (`nvv4l2h264enc`), sans copie vers le CPU.
+- **Les résultats ne sont pas dans l'image** : `nvinfer` remplit des **métadonnées** attachées au lot (boîtes, classes) sans toucher aux pixels (mêmes caps en entrée et en sortie). `nvdsosd` les dessine, une fois, à la fin ; sans lui, on garde les résultats sans dessiner.
+- **Détecteur primaire ou classifieur secondaire** : la commande ne le dit pas, c'est la config de `nvinfer` (`config-file-path`). `process-mode=1` = primaire (PGIE, image entière), `2` = secondaire (SGIE, sur les objets d'un autre `nvinfer`, `operate-on-gie-id`). Un détecteur donne la boîte **et** sa classe (`road_sign`) ; le SGIE précise la classe.
+- **Les exemples NVIDIA** sont dans l'image : `/opt/nvidia/deepstream/deepstream/samples/` (`configs/deepstream-app/`, `models/Primary_Detector/`). Le détecteur TrafficCamNet : `car`, `bicycle`, `person`, `road_sign`.
+- **Le 1er lancement d'un modèle est long** : TensorRT construit le moteur (1 à 3 minutes). Les dizaines de `GStreamer-WARNING ... Failed to load plugin` au 1er lancement sont sans importance.
+- **Les valeurs codées de `deepstream-app`** : beaucoup de clés attendent un numéro, pas un mot (`type=3` pour un fichier, pas `type=fichier`) ; le commentaire de la config donne la correspondance. `uri=file:///work/...` : le chemin **dans le conteneur** (`/work`, pas `~/trafic_work`), sans espace en fin de ligne.
+- **`[streammux]` `width`/`height` = la taille de la vidéo** (1280 x 720) : sinon les images sont redimensionnées (et étirées, `enable-padding=0`) avant le détecteur, sans aucune erreur.
+- **Pas de `**PERF:`** : un extrait de 15 s est traité en moins d'une seconde, et `perf-measurement-interval-sec` n'accepte que des secondes entières. Mesurer en boucle (`[tests]` `file-loop=1`, `Ctrl+C`) avec `[sink0]` `type=1` (fakesink) : avec la sortie MP4, l'encodage est compté aussi. Lire la moyenne entre parenthèses.
+- **Changer de tracker** : seulement `ll-config-file` (`config_tracker_IOU.yml`, `NvSORT`, `NvDCF_perf`, `NvDCF_accuracy`) ; la bibliothèque est la même. `NvDCF_accuracy` demande un modèle de ré-identification absent de l'image (et entraîné sur des piétons).
+- **Les couleurs des boîtes** viennent de `[primary-gie]` `bbox-border-color<n>` (n = la classe du détecteur) : `road_sign` (3) en vert.
+- **Traduire le prétraitement** : `entrée = net-scale-factor x (pixel - offsets)`. `ToTensor` -> `net-scale-factor=0.00392156862745098` (en décimal, pas `1/255`) ; `.convert("RGB")` -> `model-color-format=0` ; `Resize((224, 224))` -> `maintain-aspect-ratio=0` ; normalisation déjà dans l'ONNX -> pas d'`offsets`. Le fichier des classes d'un classifieur : **une** ligne, `car;truck;bus;motor;bike`, sans guillemets ni espaces.
+- **`operate-on-class-ids`** : les classes du **détecteur** à faire classer (`0;1` = car, bicycle). Un classifieur doit toujours répondre une de ses classes : un piéton classé deviendrait `bike`.
+- **Aucune 2e étiquette** : `classifier-threshold=0` pour voir si le classifieur tourne. Pour savoir si l'erreur vient du modèle ou de DeepStream : le même ONNX avec `run_onnx` sur des découpes de val préparées " comme DeepStream " (RGB, étiré, `/ 255`), en changeant une seule chose à la fois. Le seuil s'applique après le modèle : pas de moteur à reconstruire.
+- **Le moteur en cache** : `model-engine-file` (son nom est dans le log, `...onnx_b16_gpu0_fp16.engine`) ; le log dit alors `deserialized trt engine`. Il dépend du GPU, de TensorRT, du `batch-size` et du `network-mode` : un changement -> un autre moteur. Il appartient à root : le renommer ou le supprimer depuis le conteneur `deepstream`.
+- **`time docker compose exec ...`** : seule la ligne `real` compte ; `user` et `sys` mesurent le client `docker compose`, qui attend.
 
 ## Tests (pytest)
 

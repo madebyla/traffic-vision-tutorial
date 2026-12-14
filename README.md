@@ -139,6 +139,15 @@ Suivi d'expériences MLflow (dans le Dev Container ; interface sur le PC : ongle
 | `... --config configs/base.yaml --config configs/mlflow.yaml --config configs/poids_classes.yaml --trainer.logger.init_args.run_name ponderation` | la même expérience avec la perte pondérée par classe |
 | `python scripts/mlflow/class_weights.py` | nombre d'images par classe et poids à recopier dans `configs/poids_classes.yaml` |
 
+DeepStream (`prepare_onnx.py` dans le Dev Container ; le reste dans le terminal SSH du serveur) :
+
+| Commande | Effet |
+|---|---|
+| `python scripts/deepstream/prepare_onnx.py` | télécharge le modèle `champion` de MLflow, ajoute la softmax -> `/work/models/deepstream/vehicle_classifier.onnx` |
+| `docker compose --profile deepstream up -d deepstream` | démarre le conteneur DeepStream (ajouter `--force-recreate` s'il a perdu les GPU) |
+| `docker compose exec deepstream deepstream-app -c /workspace/configs/deepstream/app.txt` | détecteur + suivi + classifieur sur un extrait -> vidéo annotée dans `/work/deepstream` |
+| `docker compose exec deepstream bash` | un shell dans le conteneur, pour `gst-launch-1.0` et `gst-inspect-1.0` (`exit` pour sortir) |
+
 Les poids pré-entraînés de `torchvision` sont lus dans `/work/torch/hub/checkpoints` (`TORCH_HOME`). Le serveur ne peut pas les télécharger : les récupérer sur le PC (voir [scripts/pytorch/EXERCICES.md](scripts/pytorch/EXERCICES.md), exercice 0).
 
 La machine est partagée : `docker compose down` n'arrête que les conteneurs de ce projet. Ne jamais redémarrer Docker ni toucher aux conteneurs des autres.
@@ -198,5 +207,12 @@ Les petites astuces au fil de l'eau sont dans [ASTUCES.md](ASTUCES.md).
 - Un seul run par réglage ne prouve pas grand-chose : il faudrait plusieurs graines et un écart nettement plus grand que leur dispersion. `lr` doublé sur le run pondéré : 0,80 contre 0,83, courbe de `val_loss` plus irrégulière (une seule graine).
 
 ### J4 : DeepStream
+
+**Détecteur, suivi et classifieur** (détail dans [scripts/deepstream/EXERCICES.md](scripts/deepstream/EXERCICES.md)) :
+- GStreamer enchaîne des éléments qui négocient leur format (les caps) ; DeepStream garde l'image sur le GPU (`memory:NVMM`) du décodage à l'encodage. Les résultats (boîtes, classes, identifiants) ne sont pas dans l'image mais dans des métadonnées, que `nvdsosd` dessine à la fin.
+- `deepstream-app` construit le pipeline à partir d'un fichier à sections : le détecteur NVIDIA (TrafficCamNet) donne boîte + classe grossière, le suivi (NvDCF, NvSORT) un identifiant, et mon classifieur (le `champion` MLflow + une softmax ajoutée au graphe ONNX) précise `car`, `truck`, `bus`, `motor`, `bike`.
+- Le point clé : traduire `build_transforms(train=False)` en paramètres `nvinfer` (`net-scale-factor` = 1/255, RGB, image étirée, pas d'`offsets` car la normalisation est dans l'ONNX). Une erreur ne plante pas : elle donne de mauvaises classes. Le seuil (`classifier-threshold`) ne protège pas des objets jamais vus : la softmax fait toujours une somme de 1.
+- Moteur TensorRT : 31 s de construction au 1er lancement, 2,9 s ensuite avec `model-engine-file`. On livre l'ONNX, pas le moteur, qui ne vaut que pour un GPU, une version de TensorRT, une taille de lot et une précision.
+- Vitesse (1 GPU, sortie `fakesink`) : ~ 1 590 i/s pour le détecteur seul comme avec le suivi et le classifieur, plus de 50 fois le temps réel. Erreurs vues : `bus` / `truck` confondus, pickups classés `truck` (la convention d'annotation de BDD100K).
 
 ### J5 : Assemblage

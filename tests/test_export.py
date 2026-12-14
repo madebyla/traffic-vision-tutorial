@@ -5,10 +5,11 @@ Lancer : pytest  (ou pytest tests/test_export.py -v pour le detail)
 """
 
 import numpy as np
+import onnx
 import torch
 
 from trafic.data import CLASSES, IMG_SIZE
-from trafic.export import NormalizedModel, export_onnx, run_onnx
+from trafic.export import NormalizedModel, add_softmax, export_onnx, run_onnx
 from trafic.model import build_model
 
 
@@ -30,3 +31,18 @@ def test_onnx_matches_pytorch(tmp_path):
     # Pieges : model.eval() avant de comparer (sinon BatchNorm calcule sur le lot) ; torch.no_grad() ;
     # NormalizedModel cote PyTorch, puisque le fichier ONNX contient la normalisation ;
     # images.numpy() pour run_onnx.
+
+
+def test_add_softmax(tmp_path):
+    # Fourni (#7, exercice 1) : add_softmax sur un modele sans poids pre-entraines.
+    export_onnx(build_model(len(CLASSES), pretrained=False), tmp_path / "model.onnx")
+    add_softmax(tmp_path / "model.onnx", tmp_path / "probs.onnx")
+
+    images = np.random.default_rng(0).random((3, 3, IMG_SIZE, IMG_SIZE), dtype=np.float32)
+    logits = run_onnx(tmp_path / "model.onnx", images)
+    probs = run_onnx(tmp_path / "probs.onnx", images)
+
+    assert onnx.load(tmp_path / "probs.onnx").graph.output[0].name == "probs"  # la sortie a change de nom
+    assert probs.shape == (3, len(CLASSES))                                    # lot libre, une valeur par classe
+    np.testing.assert_allclose(probs.sum(axis=1), 1, atol=1e-5)               # des probabilites : somme 1 par image
+    assert (probs.argmax(axis=1) == logits.argmax(axis=1)).all()              # la softmax ne change pas la classe predite
