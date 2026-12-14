@@ -54,16 +54,25 @@ class LitClassifier(L.LightningModule):
     Lightning se charge du reste (appareil, boucle, train/eval, no_grad, zero_grad, backward, step).
     """
 
-    def __init__(self, lr: float = 1e-3, pretrained: bool = True):
+    def __init__(self, lr: float = 1e-3, pretrained: bool = True, class_weights: list[float] | None = None):
         super().__init__()
-        # Range lr et pretrained dans self.hparams, et les enregistre dans le checkpoint :
+        # Range lr, pretrained et class_weights dans self.hparams, et les enregistre dans le checkpoint :
         # le modele pourra etre recree a l'identique depuis le fichier (#5, export ONNX).
+        # Avec MLFlowLogger (#6), ils deviennent aussi les parametres du run.
         self.save_hyperparameters()
         num_classes = len(CLASSES)
 
         # TODO (exercice 2) : self.model (build_model) et self.loss_fn (la perte du #3)
         # Pieges : passer le parametre pretrained, pas True en dur (le test cree le modele sans les poids) ;
         # utiliser num_classes ; pas d'optimiseur ici (il a sa propre methode, plus bas) ; pas de .to(device).
+        #
+        # TODO (#6, exercice 3) : self.loss_fn devient une perte ponderee quand class_weights est donne
+        # (None = pas de ponderation, comme avant) : un if / else autour de la ligne de self.loss_fn.
+        # Avec poids : l'argument weight de nn.CrossEntropyLoss, un tenseur d'un poids par classe (torch.tensor(...)).
+        # D'ou viennent les poids : LightningCLI passe la liste de configs/poids_classes.yaml (section model:) ;
+        # sans ce YAML, class_weights vaut None.
+        # Pieges : pas de .to(device) : la perte range weight comme un buffer (register_buffer, #5), il suit le modele
+        # sur le GPU ; une liste vide ou None = pas de ponderation (if class_weights: ...).
 
         # TODO (exercice 2) : trois metriques de val avec torchmetrics, qui remplacent la matrice de confusion du #3 :
         # self.val_acc          : MulticlassAccuracy(num_classes=..., average="micro")  (bonnes reponses / total)
@@ -97,6 +106,12 @@ class LitClassifier(L.LightningModule):
         # self.val_recall.update(preds, labels).
         # Trois phases : predire et calculer la perte ; mettre a jour les 3 metriques (self.val_recall seul, sans
         # parentheses, ne fait rien) ; trois self.log (val_loss, val_acc, val_balanced_acc). Pas de return.
+        #
+        # TODO (#6, exercice 3) : ajouter sync_dist=True au self.log de val_loss, pour qu'en DDP val_loss soit la
+        # moyenne des GPU et pas celle d'un seul (EarlyStopping la surveille). Sans effet sur 1 GPU.
+        # Pourquoi seulement val_loss : val_acc et val_balanced_acc sont des objets torchmetrics, qui additionnent
+        # eux-memes les compteurs des GPU ; val_loss est un simple tenseur. L'oubli est silencieux : pas d'erreur,
+        # juste une val_loss calculee sur la moitie de la val.
         raise NotImplementedError
 
     def on_validation_epoch_end(self):

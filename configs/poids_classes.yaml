@@ -1,0 +1,9 @@
+# A ajouter apres base.yaml et mlflow.yaml : la meme experience, avec une perte ponderee par classe.
+# python scripts/lightning/cli.py fit --config configs/base.yaml --config configs/mlflow.yaml \
+#     --config configs/poids_classes.yaml --trainer.logger.init_args.run_name ponderation
+#
+# TODO (exercice 3) : decommenter et remplacer ... par les 5 poids affiches par
+# python scripts/mlflow/class_weights.py, dans l'ordre de CLASSES (car, truck, bus, motor, bike).
+
+# model:
+#   class_weights: [...]

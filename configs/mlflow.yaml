@@ -1,0 +1,19 @@
+# A ajouter apres base.yaml : remplace le CSVLogger par MLFlowLogger, le reste vient de base.yaml.
+# python scripts/lightning/cli.py fit --config configs/base.yaml --config configs/mlflow.yaml \
+#     --trainer.logger.init_args.run_name reference
+#
+# TODO (exercice 1) : decommenter et completer.
+# - class_path : la classe MLFlowLogger, dans le meme module que CSVLogger (voir base.yaml) ;
+# - init_args : experiment_name (le dossier qui regroupe les runs : vehicle_classifier),
+#   tracking_uri (l'adresse du serveur MLflow vue depuis le conteneur train : http://mlflow:5000).
+# Le nom du run (run_name) se donne en ligne de commande : un nom different a chaque run.
+# Piege : en changeant de class_path, LightningCLI garde les init_args de base.yaml dont le nom existe aussi
+# dans la nouvelle classe. Le save_dir du CSVLogger reste donc affiche par --print_config : c'est sans effet,
+# MLFlowLogger l'ignore quand tracking_uri est donne (save_dir: null pour une config propre).
+
+# trainer:
+#   logger:
+#     class_path: ...
+#     init_args:
+#       experiment_name: ...
+#       tracking_uri: ...
