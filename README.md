@@ -121,8 +121,9 @@ Entraînement (dans le Dev Container) :
 
 | Commande | Effet |
 |---|---|
-| `pytest -v` | tests (dont le `Dataset`, sur de fausses images) |
+| `pytest -v` | tests (`Dataset` et entraînement éclair Lightning, sur de fausses images) |
 | `python scripts/pytorch/train.py` | fine-tuning d'un ResNet-18 avec une boucle PyTorch écrite à la main, 1 GPU -> `/work/models/pytorch/best.pt` |
+| `python scripts/lightning/train.py` | le même fine-tuning avec Lightning (arrêt anticipé, précision réglée par `PRECISION`) -> `/work/models/lightning/best.ckpt`, métriques dans `lightning_logs/version_<n>/metrics.csv` |
 
 Les poids pré-entraînés de `torchvision` sont lus dans `/work/torch/hub/checkpoints` (`TORCH_HOME`). Le serveur ne peut pas les télécharger : les récupérer sur le PC (voir [scripts/pytorch/EXERCICES.md](scripts/pytorch/EXERCICES.md), exercice 0).
 
@@ -158,6 +159,13 @@ Les petites astuces au fil de l'eau sont dans [ASTUCES.md](ASTUCES.md).
 - Une boucle d'entraînement tient en 5 étapes : envoyer sur le GPU, prédire, calculer la perte, `zero_grad` + `backward`, `step`. En évaluation : `model.eval()` et `torch.no_grad()`.
 - Le meilleur modèle se choisit sur l'accuracy équilibrée : sur val, répondre toujours " car " donnerait 84 % d'accuracy mais 20 % d'accuracy équilibrée.
 - Score de référence (ResNet-18 pré-entraîné, 5 époques de 45 s sur 1 GPU) : accuracy 89,2 %, accuracy équilibrée 79,1 % sur val. Points faibles : `motor` (61,5 %, confondu avec `bike`) et `bus` (66,6 %, confondu avec `truck`), les classes les plus rares.
+
+**Lightning** (détail dans [scripts/lightning/EXERCICES.md](scripts/lightning/EXERCICES.md)) :
+- On n'écrit plus la boucle, seulement ce qu'on fait sur un lot, dans des méthodes aux noms imposés (`training_step`, `validation_step`, `configure_optimizers`) que le `Trainer` appelle. Les données vont dans un `LightningDataModule`, réutilisable tel quel (tests, #5, #6).
+- Le `Trainer` gère l'appareil, `train`/`eval`, `no_grad`, `zero_grad`/`backward`/`step` ; `self.log` remplace les `print` et les moyennes ; `torchmetrics` remplace la matrice de confusion faite à la main ; `ModelCheckpoint` et `EarlyStopping` remplacent le `if ... > best`.
+- Le revers : la boucle devient invisible, et certaines erreurs ne plantent pas (sans `return loss`, le modèle n'apprend rien, sans message).
+- Précision mixte (`16-mixed`) : 31 s par époque au lieu de 45 s, 1,9 Go de mémoire GPU au lieu de 3,1 Go, même score. Ce n'est pas une quantification : les poids restent en 32 bits.
+- Score sur val (meilleur modèle, arrêt après 7 époques) : accuracy équilibrée 81,4 % (`32-true`) et 82,3 % (`16-mixed`), contre 79,1 % au #3. L'écart vient surtout du nombre d'époques et du hasard de l'entraînement ; `motor` reste la classe la plus faible (69 à 73 %).
 
 ### J3 : Passage à l'échelle et MLflow
 

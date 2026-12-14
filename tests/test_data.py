@@ -1,32 +1,16 @@
 """
-Tests du jeu de donnees, sur un faux dossier de decoupes cree dans un dossier temporaire :
+Tests du jeu de donnees, sur un faux dossier de decoupes (la fixture fake_crops, dans conftest.py) :
 ils ne dependent pas de /work et tournent en une seconde.
 
 Lancer : pytest  (ou pytest tests/test_data.py -v pour le detail)
 """
 
-import pytest
 import torch
-from PIL import Image
 from torch.utils.data import DataLoader
 
 from trafic.data import CLASSES, IMG_SIZE, VehicleDataset, build_transforms
 
-N_PER_CLASS = 3
-
-
-@pytest.fixture
-def fake_crops(tmp_path):
-    """
-    Cree tmp_path/train/<classe>/<n>.jpg : N_PER_CLASS petites images par classe, de tailles differentes.
-    pytest fournit tmp_path, un dossier vide, different a chaque test.
-    """
-    for cls in CLASSES:
-        folder = tmp_path / "train" / cls
-        folder.mkdir(parents=True)
-        for n in range(N_PER_CLASS):
-            Image.new("RGB", (40 + 10 * n, 30), color=(n * 50, 100, 200)).save(folder / f"{n}.jpg")
-    return tmp_path
+N_PER_CLASS = 3  # doit rester egal a celui de conftest.py
 
 
 def test_len(fake_crops):
