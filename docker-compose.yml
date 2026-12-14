@@ -1,0 +1,57 @@
+# Les ${...} sont lus dans le fichier .env (copie depuis .env.example).
+name: traffic-vision-tutorial
+
+services:
+  # Conteneur de travail : FFmpeg, PyTorch Lightning, tests.
+  train:
+    build:
+      context: docker/train
+      args:
+        USER_UID: ${HOST_UID}
+        USER_GID: ${HOST_GID}
+    command: sleep infinity  # reste allume ; on y entre avec VS Code ou `docker compose exec train bash`
+    shm_size: 16gb           # memoire partagee necessaire au DataLoader de PyTorch
+    deploy:                  # les 2 GPU choisis dans .env
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${GPU_A}", "${GPU_B}"]
+              capabilities: [gpu]
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video  # "video" : encodage GPU pour FFmpeg
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      PYTHONPATH: /workspace/src
+    volumes:
+      - .:/workspace                               # le depot
+      - ${BDD100K_HOST_DIR}:/datasets/bdd100k:ro   # le dataset, en lecture seule
+      - ${WORK_HOST_DIR}:/work                     # tout ce qu'on produit
+    working_dir: /workspace
+
+  # Serveur MLflow : enregistre les experiences.
+  mlflow:
+    build: docker/mlflow
+    user: "${HOST_UID}:${HOST_GID}"
+    command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:////mlflow/mlflow.db --artifacts-destination /mlflow/artifacts
+    volumes:
+      - ${WORK_HOST_DIR}/mlflow:/mlflow
+    ports:
+      - "127.0.0.1:${MLFLOW_PORT}:5000"
+
+  # DeepStream (J4). Ne demarre pas avec `docker compose up` : l'image n'est pas encore telechargeable.
+  deepstream:
+    profiles: [deepstream]
+    image: ${DEEPSTREAM_IMAGE}
+    command: sleep infinity
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${GPU_A}", "${GPU_B}"]
+              capabilities: [gpu]
+    volumes:
+      - .:/workspace
+      - ${BDD100K_HOST_DIR}:/datasets/bdd100k:ro
+      - ${WORK_HOST_DIR}:/work
+    working_dir: /workspace

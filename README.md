@@ -1,0 +1,118 @@
+# Traffic Vision Tutorial
+
+Projet d'apprentissage de **FFmpeg**, **PyTorch Lightning**, **MLflow** et **DeepStream** : des vidéos dashcam BDD100K passent par un détecteur NVIDIA puis par un classifieur de type de véhicule (`car`, `truck`, `bus`, `motor`, `bike`), pour produire des vidéos annotées et un comptage par type.
+
+## Architecture
+
+Trois conteneurs, décrits dans [docker-compose.yml](docker-compose.yml) :
+
+| Conteneur | Rôle |
+|---|---|
+| `train` | FFmpeg, entraînement Lightning, export ONNX. C'est là qu'on travaille. |
+| `mlflow` | Enregistre les expériences (interface web) |
+| `deepstream` | Pipeline vidéo (J4, pas encore disponible) |
+
+Dans les conteneurs :
+
+| Dossier | Contenu |
+|---|---|
+| `/workspace` | ce dépôt |
+| `/datasets/bdd100k` | le dataset sur le NAS, en lecture seule |
+| `/work` | tout ce qu'on produit (dossier `WORK_HOST_DIR` sur le serveur) |
+
+## Mise en route
+
+Tout tourne sur un serveur Linux avec GPU : le PC ne sert qu'à afficher VS Code.
+
+```
+PC (VS Code)  --SSH-->  serveur GPU       -->  conteneur train
+                        Docker, dépôt,          Python, FFmpeg,
+                        NAS, GPU                le code
+```
+
+### 0. Se connecter au serveur depuis VS Code
+
+Une seule fois : installer dans VS Code les extensions **Remote - SSH** et **Dev Containers** (Microsoft).
+
+Ensuite : bouton `><` en bas à gauche -> **Connect to Host...** -> ton serveur (la première fois : **Add New SSH Host** -> `ssh identifiant@serveur`). Ouvrir un terminal (*Terminal -> New Terminal*) : il est sur le serveur. Les commandes des étapes 1 et 2 se tapent dans ce terminal.
+
+### 1. Récupérer le dépôt
+
+Cloner le dépôt :
+
+```bash
+git clone https://github.com/madebyla/traffic-vision-tutorial.git
+cd traffic-vision-tutorial
+```
+
+
+### 2. Configurer et démarrer
+
+Créer le fichier `.env` (une seule fois) :
+
+```bash
+cp .env.example .env
+id -u    # ton UID
+id -g    # ton GID
+```
+
+Ouvrir `.env` et :
+- remplacer `HOST_UID` et `HOST_GID` par les deux nombres affichés ;
+- vérifier que les GPU `GPU_A` / `GPU_B` sont libres (`nvidia-smi`).
+
+Créer le dossier de travail (sinon Docker le crée au nom de root et tu ne pourras pas y écrire) :
+
+```bash
+mkdir -p ~/trafic_work/mlflow
+```
+
+Puis construire, démarrer et vérifier :
+
+```bash
+docker compose build
+docker compose up -d
+docker compose exec train python scripts/check_env.py
+```
+
+La vérification doit afficher 5 OK.
+
+### 3. Travailler dans le conteneur avec VS Code
+
+1. VS Code connecté au serveur : *File -> Open Folder* -> le dossier `traffic-vision-tutorial`.
+2. Bouton `><` en bas à gauche -> **Reopen in Container**.
+
+En bas à gauche s'affiche alors `Dev Container: traffic-vision-tutorial`. Le terminal de VS Code est dans le conteneur `train`, dans `/workspace` (= le dossier du dépôt sur le serveur : une modification d'un côté est visible de l'autre).
+
+Dans le conteneur, on code, on lance `python` / `pytest` / `ffmpeg` et on fait ses `git commit` / `git push`. Les commandes `docker compose` se tapent en dehors, dans un terminal SSH sur le serveur.
+
+Interface MLflow : onglet *Ports* de VS Code -> lien du port 5000, qui s'ouvre dans le navigateur du PC.
+
+Pour revenir sur le serveur hors conteneur : `><` -> **Reopen Folder in SSH**.
+
+## Commandes
+
+| Commande | Effet |
+|---|---|
+| `docker compose up -d` | démarre les conteneurs du projet |
+| `docker compose down` | arrête les conteneurs du projet |
+| `docker compose exec train bash` | ouvre un terminal dans le conteneur `train` |
+| `docker compose exec train python scripts/check_env.py` | vérifie l'environnement |
+| `docker compose exec train pytest` | lance les tests |
+
+Dans le terminal de VS Code (Dev Container), on est déjà dans `train` : taper directement `python scripts/check_env.py` ou `pytest`.
+
+La machine est partagée : `docker compose down` n'arrête que les conteneurs de ce projet. Ne jamais redémarrer Docker ni toucher aux conteneurs des autres.
+
+## Ce que j'ai appris
+
+Les petites astuces au fil de l'eau sont dans [ASTUCES.md](ASTUCES.md).
+
+### J1 : FFmpeg et données
+
+### J2 : PyTorch, puis Lightning
+
+### J3 : Passage à l'échelle et MLflow
+
+### J4 : DeepStream
+
+### J5 : Assemblage

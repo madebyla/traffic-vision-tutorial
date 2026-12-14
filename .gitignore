@@ -1,0 +1,12 @@
+PLAN_DE_TRAVAIL.md
+.env
+__pycache__/
+.pytest_cache/
+
+# Donnees, modeles et videos : ils vont dans le dossier de travail, pas dans Git
+*.ckpt
+*.onnx
+*.engine
+*.mp4
+lightning_logs/
+mlruns/
