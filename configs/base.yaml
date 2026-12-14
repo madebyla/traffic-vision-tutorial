@@ -1,0 +1,42 @@
+# Configuration de reference : le meme entrainement que scripts/lightning/train.py (#4), en 16-mixed.
+# Lancer : python scripts/lightning/cli.py fit --config configs/base.yaml
+#
+# Trois sections, une par objet cree par LightningCLI :
+#   trainer: les arguments de L.Trainer(...)
+#   model:   les arguments de LitClassifier(...)       (src/trafic/lit.py)
+#   data:    les arguments de VehicleDataModule(...)   (src/trafic/lit.py)
+# Un objet (logger, callback) s'ecrit avec class_path (sa classe) et init_args (ses arguments).
+
+seed_everything: 0
+
+trainer:
+  accelerator: gpu
+  devices: 1
+  max_epochs: 10
+  precision: 16-mixed
+  logger:
+    class_path: lightning.pytorch.loggers.CSVLogger
+    init_args:
+      save_dir: /work/models/cli
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        dirpath: /work/models/cli
+        filename: best
+        monitor: val_balanced_acc
+        mode: max
+        enable_version_counter: false
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: val_loss
+        mode: min
+        patience: 3
+
+model:
+  lr: 0.001
+  pretrained: true
+
+data:
+  batch_size: 128
+  num_workers: 8
+  root: /work/data/crops
