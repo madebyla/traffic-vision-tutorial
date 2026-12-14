@@ -2,6 +2,8 @@
 
 Projet d'apprentissage de **FFmpeg**, **PyTorch Lightning**, **MLflow** et **DeepStream** : des vidéos dashcam BDD100K passent par un détecteur NVIDIA puis par un classifieur de type de véhicule (`car`, `truck`, `bus`, `motor`, `bike`), pour produire des vidéos annotées et un comptage par type.
 
+![Démo : à gauche la vidéo brute, à droite le détecteur, le suivi et mon classifieur](demo.gif)
+
 ## Architecture
 
 Trois conteneurs, décrits dans [docker-compose.yml](docker-compose.yml) :
@@ -148,6 +150,25 @@ DeepStream (`prepare_onnx.py` dans le Dev Container ; le reste dans le terminal 
 | `docker compose exec deepstream deepstream-app -c /workspace/configs/deepstream/app.txt` | détecteur + suivi + classifieur sur un extrait -> vidéo annotée dans `/work/deepstream` |
 | `docker compose exec deepstream bash` | un shell dans le conteneur, pour `gst-launch-1.0` et `gst-inspect-1.0` (`exit` pour sortir) |
 
+La démo, en une commande (terminal SSH du serveur, dossier du dépôt ; le chemin de l'extrait est celui vu des conteneurs) :
+
+| Commande | Effet |
+|---|---|
+| `bash scripts/demo/demo.sh /work/clips/<extrait>.mp4` | champion MLflow -> ONNX -> DeepStream -> vidéo brute et annotée côte à côte -> `/work/demo/<extrait>/demo.mp4` (sur le serveur : `~/trafic_work/demo/...`) |
+
+```mermaid
+flowchart LR
+    A[BDD100K<br/><i>images + annotations</i>] --> B[découpes des véhicules<br/><i>#2</i>]
+    B --> C[entraînement Lightning<br/><i>#3 à #5</i>]
+    C --> D[MLflow<br/><i>runs, alias champion, #6</i>]
+    D --> E[ONNX + softmax<br/><i>prepare_onnx.py</i>]
+    V[extrait vidéo<br/><i>#1</i>] --> F[DeepStream<br/><i>détecteur, suivi, classifieur, #7</i>]
+    E --> F
+    F --> G[FFmpeg<br/><i>brut / annoté + titre, #8</i>]
+    V --> G
+    G --> H[demo.mp4]
+```
+
 Les poids pré-entraînés de `torchvision` sont lus dans `/work/torch/hub/checkpoints` (`TORCH_HOME`). Le serveur ne peut pas les télécharger : les récupérer sur le PC (voir [scripts/pytorch/EXERCICES.md](scripts/pytorch/EXERCICES.md), exercice 0).
 
 La machine est partagée : `docker compose down` n'arrête que les conteneurs de ce projet. Ne jamais redémarrer Docker ni toucher aux conteneurs des autres.
@@ -216,3 +237,9 @@ Les petites astuces au fil de l'eau sont dans [ASTUCES.md](ASTUCES.md).
 - Vitesse (1 GPU, sortie `fakesink`) : ~ 1 590 i/s pour le détecteur seul comme avec le suivi et le classifieur, plus de 50 fois le temps réel. Erreurs vues : `bus` / `truck` confondus, pickups classés `truck` (la convention d'annotation de BDD100K).
 
 ### J5 : Assemblage
+
+**Démo finale** (détail dans [scripts/demo/EXERCICES.md](scripts/demo/EXERCICES.md)) :
+- Une commande, `bash scripts/demo/demo.sh <extrait>`, enchaîne 4 étapes dans deux conteneurs (`docker compose exec -T`) : Python dans `train`, `deepstream-app` dans `deepstream`. `set -euo pipefail` arrête tout à la 1re erreur.
+- La config de la démo est **générée** (`set_option`, testé) à partir de `app.txt`, dans `/work/demo/<extrait>/` : plus de modification à la main, et une clé mal écrite lève `KeyError` au lieu d'être ignorée en silence.
+- FFmpeg assemble deux vidéos avec `-filter_complex` (`hstack`, `scale=1920:-2`, `drawtext`) ; en Python, le filtre entier est **un seul** élément de la liste.
+- Pièges vus : `docker compose up` recrée le conteneur du Dev Container (d'où `--no-recreate`) ; le chemin à donner est celui vu des conteneurs ; si l'alias `champion` change, le moteur TensorRT en cache est toujours celui de l'ancien modèle, sans aucun message.

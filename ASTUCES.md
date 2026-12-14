@@ -17,6 +17,8 @@ Bloc-notes de ce que j'apprends au fil du projet.
 - **Un seul VS Code suffit** : dans la fenêtre du Dev Container, `Ctrl+Shift+P` -> *Terminal: Create New Integrated Terminal (Local)* (ou la flèche v à côté du **+** du panneau Terminal -> *New Terminal (Local)*) ouvre un terminal sur le PC, puis `ssh identifiant@serveur` -> on est sur le serveur, à côté du terminal du conteneur.
 - **`Failed to initialize NVML: Unknown Error` dans le conteneur** (et `torch.cuda.is_available()` = `False`, `Appareil : cpu`) : le conteneur a perdu l'accès aux GPU après un rechargement de la configuration du serveur. Si `nvidia-smi` marche sur le serveur : `docker compose up -d --force-recreate train`, puis *Reload Window* dans VS Code. Ne pas exporter `CUDA_VISIBLE_DEVICES` à la main : le conteneur ne voit déjà que nos 2 GPU, numérotés 0 et 1.
 - **Le conteneur `deepstream`** : il ne démarre qu'avec son profil, `docker compose --profile deepstream up -d deepstream` (même panne NVML, ou `cudaErrorNoDevice` suivi de `Failed to parse group property` et `/dev/v4l2-nvenc` : ajouter `--force-recreate`). Un shell dedans : `docker compose exec deepstream bash` (prompt `root@...:/workspace#`) ; `exit` (ou `Ctrl+D`) quitte le shell sans arrêter le conteneur, qui tourne `sleep infinity`.
+- **`docker compose exec -T`** dans un script : sans terminal (TTY). Sans `-T`, une tâche planifiée (`cron`) échoue avec `the input device is not a TTY`.
+- **`docker compose up -d train` recrée le conteneur du Dev Container** (VS Code l'a démarré avec ses propres étiquettes : la config diffère) et coupe la session. Dans un script : `docker compose up -d --no-recreate train`.
 - **Créer les dossiers de `/work` depuis le Dev Container**, pas depuis `deepstream` : ce conteneur tourne en `root`, et un dossier créé par root ne se modifie plus depuis `train` (`Permission denied`). Rattraper : `docker compose exec deepstream chown $(id -u):$(id -g) /work/...` depuis le terminal SSH (`$(id -u)` est calculé sur le serveur).
 
 ## Réseau
@@ -40,12 +42,17 @@ Bloc-notes de ce que j'apprends au fil du projet.
 - **Tab** : complète un nom de fichier ou de dossier existant (évite les fautes de frappe dans les chemins).
 - **Variable** : `VIDEO=/chemin/video.mov` puis `$VIDEO` dans les commandes. Elle disparaît quand on ferme le terminal.
 - **`time commande`** : `real` = temps attendu à l'horloge, `user` = calcul du processeur (additionné sur tous les cœurs, peut dépasser `real`), `sys` = temps du système (lecture disque...). `real` élevé avec `user` faible = on attend (disque, NAS, réseau). Toujours mesurer plusieurs fois : la première mesure est souvent faussée.
+- **Un script bash** : `set -euo pipefail` en tête (s'arrêter à la 1re erreur, refuser une variable non définie) ; `${1:?message}` = le 1er argument, arrêt avec le message s'il manque ; `NOM=$(commande)` (sans espace autour du `=`) ; `"$VAR"` toujours entre guillemets ; `echo "..." >&2` écrit sur la sortie d'erreur ; `[[ "$X" != /work/* ]]` teste le début d'un texte. `cd "$(dirname "$0")"` = le dossier du script, d'où qu'on le lance. Le lancer avec `bash script.sh` (pas besoin du droit d'exécution).
+- **`cat > fichier <<'EOF'` ... `EOF`** : une commande qui **écrit** les lignes entre les deux `EOF` dans le fichier. Se colle dans le terminal ; ce n'est pas le contenu du script.
+- **`diff a b`** : les lignes qui diffèrent entre deux fichiers (`<` le 1er, `>` le 2e). Pour vérifier qu'un script n'a changé que ce qu'il fallait.
 - **`tail -f` ne s'arrête jamais tout seul**, même quand le script a fini : il attend de nouvelles lignes. `Ctrl+C` arrête le `tail`, pas le script lancé avec `nohup ... &`. `jobs` liste les tâches en arrière-plan de ce terminal (rien = plus rien ne tourne).
 
 ## Git
 
 - **`.env` n'est jamais commité** : il contient les valeurs propres à la machine. `.env.example` sert de modèle.
 - **`git status` avant chaque commit** : la liste `Untracked files` montre les fichiers jamais commités. C'est ainsi qu'on repère une copie inattendue (un `scripts/train.py` modifié alors que c'est `scripts/pytorch/train.py` qu'on lançait). Avant de lancer un script, vérifier le chemin dans l'onglet VS Code.
+- **`git pull` refusé** (`Your local changes ... would be overwritten`) : le même fichier a été modifié ici et dans le commit à récupérer. Modifier un fichier d'un seul côté (PC ou serveur) entre deux synchronisations. Si la version locale ne compte pas : `git restore <fichier>`, puis `git pull`.
+- **`git push` refusé** (`fetch first`) : l'autre machine a poussé entre-temps. `git pull --rebase` récupère ses commits et replace les miens par-dessus, sans commit de fusion, puis `git push`.
 
 ## Vidéo et FFmpeg
 
@@ -130,6 +137,11 @@ Préfixer par `time` pour chronométrer. Sur le serveur, `nvidia-smi dmon` montr
 - **SSIM** (ressemblance avec l'originale, 1 = identique) : `ffmpeg -i encodee.mp4 -i reference.mp4 -lavfi "[0:v][1:v]ssim" -f null - 2>&1 | grep All`. La référence doit avoir exactement les mêmes images : avec une vidéo à cadence variable, en fabriquer une sans perte comme les sorties (`-r 30 -c:v libx264 -crf 0`).
 - **Tester une mesure sur un cas connu** : un SSIM de 0,90 pour tout le monde, même sans perte, révélait des images décalées d'une.
 - **Voir un résultat sans rien transférer** : extraire une image et l'ouvrir dans VS Code : `code /work/ffmpeg/apercu.jpg`. Garder VLC pour ce qui bouge.
+- **Assembler deux vidéos** : `-filter_complex` ; les entrées s'appellent `[0:v]`, `[1:v]`, les filtres s'enchaînent par des virgules, `;` sépare deux chaînes et `[nom]` nomme une sortie intermédiaire. `hstack=inputs=2` (côte à côte, même hauteur exigée), `vstack`, `xstack`. Sans `shortest=1`, la plus courte reste figée sur sa dernière image.
+- **`scale=1920:-2`** : la hauteur qui garde les proportions, et paire (exigé par H.264). `-1` peut donner une hauteur impaire.
+- **`drawtext=text='...':x=(w-text_w)/2:y=20:fontsize=36:fontcolor=white:box=1:boxcolor=black@0.5`** : un titre centré sur un bandeau. `:` sépare les options : pas de `:` ni d'apostrophe dans le texte (ou les échapper).
+- **Une vidéo de test sans fichier** : `-f lavfi -i testsrc=size=320x240:duration=3` (mire avec compteur d'images), `smptebars` (barres). `-f lavfi` seulement pour ces sources fabriquées, jamais devant un vrai fichier.
+- **Compter les images d'une vidéo** : `ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of csv=p=0 video.mp4`.
 - **Compter les écarts entre images** : `ffprobe -v error -select_streams v:0 -show_entries packet=pts_time -of csv=p=0 $VIDEO | sort -n | awk 'NR>1 {printf "%.4f\n", $1-prev} {prev=$1}' | sort | uniq -c`
 
 ### Images I, P, B et cadence : le récapitulatif
@@ -188,6 +200,7 @@ Les problèmes de cadence des vidéos BDD100K ont tous la même cause : la **cad
 - **Une liste ne se divise pas** : `[3, 6] / 2` -> `TypeError`. Python pur n'applique pas une opération à chaque élément (numpy et torch, si) : compréhension de liste.
 - **Compter sans construire de liste** : `sum(1 for f in dossier.glob("*.jpg"))`. `len(dossier.glob(...))` plante : un `glob` se parcourt, il n'a pas de longueur.
 - **Une erreur qui ne correspond pas à la ligne affichée** : Python affiche la ligne en relisant le fichier **au moment de l'erreur**, mais il exécute la version lue **au lancement**. Fichier enregistré pendant que le script tournait -> l'erreur vient de l'ancienne version. Relancer.
+- **Des chaînes collées** : `"abc" "def"` (sans virgule) = `"abcdef"`. Pratique pour couper une longue chaîne sur plusieurs lignes ; mais une virgule entre les morceaux en fait **plusieurs éléments** d'une liste (un filtre FFmpeg coupé en deux). `""abc` (deux guillemets) = `SyntaxError`.
 - **Attribut ou méthode** : `x.name` est une valeur, `x.name(...)` l'appelle comme une fonction (`'str' object is not callable` si c'est un texte).
 
 ### pandas
@@ -356,6 +369,8 @@ Les problèmes de cadence des vidéos BDD100K ont tous la même cause : la **cad
 - **`operate-on-class-ids`** : les classes du **détecteur** à faire classer (`0;1` = car, bicycle). Un classifieur doit toujours répondre une de ses classes : un piéton classé deviendrait `bike`.
 - **Aucune 2e étiquette** : `classifier-threshold=0` pour voir si le classifieur tourne. Pour savoir si l'erreur vient du modèle ou de DeepStream : le même ONNX avec `run_onnx` sur des découpes de val préparées " comme DeepStream " (RGB, étiré, `/ 255`), en changeant une seule chose à la fois. Le seuil s'applique après le modèle : pas de moteur à reconstruire.
 - **Le moteur en cache** : `model-engine-file` (son nom est dans le log, `...onnx_b16_gpu0_fp16.engine`) ; le log dit alors `deserialized trt engine`. Il dépend du GPU, de TensorRT, du `batch-size` et du `network-mode` : un changement -> un autre moteur. Il appartient à root : le renommer ou le supprimer depuis le conteneur `deepstream`.
+- **Le moteur en cache ne suit pas l'ONNX** : `nvinfer` charge `model-engine-file` s'il existe, sans vérifier qu'il vient de l'ONNX actuel. Nouveau champion -> l'ancien modèle tourne encore, sans message. Ranger ONNX et moteur dans un dossier par version, ou supprimer le moteur quand la version change.
+- **Générer une config plutôt que la modifier à la main** : partir de `app.txt` et ne changer que quelques clés, section par section (`set_option`) ; une clé absente doit lever une erreur, pas être ajoutée ni ignorée.
 - **`time docker compose exec ...`** : seule la ligne `real` compte ; `user` et `sys` mesurent le client `docker compose`, qui attend.
 
 ## Tests (pytest)
