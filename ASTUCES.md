@@ -13,6 +13,7 @@ Bloc-notes de ce que j'apprends au fil du projet.
 - **Un `pip install` à la main est perdu** quand le conteneur est recréé : ajouter la bibliothèque dans `docker/train/requirements.txt` puis `docker compose build`.
 - **Docker n'existe pas dans le conteneur** : les commandes `docker compose` se tapent dans un terminal SSH sur le serveur.
 - **Un seul VS Code suffit** : dans la fenêtre du Dev Container, `Ctrl+Shift+P` -> *Terminal: Create New Integrated Terminal (Local)* (ou la flèche v à côté du **+** du panneau Terminal -> *New Terminal (Local)*) ouvre un terminal sur le PC, puis `ssh identifiant@serveur` -> on est sur le serveur, à côté du terminal du conteneur.
+- **`Failed to initialize NVML: Unknown Error` dans le conteneur** (et `torch.cuda.is_available()` = `False`, `Appareil : cpu`) : le conteneur a perdu l'accès aux GPU après un rechargement de la configuration du serveur. Si `nvidia-smi` marche sur le serveur : `docker compose up -d --force-recreate train`, puis *Reload Window* dans VS Code. Ne pas exporter `CUDA_VISIBLE_DEVICES` à la main : le conteneur ne voit déjà que nos 2 GPU, numérotés 0 et 1.
 
 ## Réseau
 
@@ -33,10 +34,12 @@ Bloc-notes de ce que j'apprends au fil du projet.
 - **Tab** : complète un nom de fichier ou de dossier existant (évite les fautes de frappe dans les chemins).
 - **Variable** : `VIDEO=/chemin/video.mov` puis `$VIDEO` dans les commandes. Elle disparaît quand on ferme le terminal.
 - **`time commande`** : `real` = temps attendu à l'horloge, `user` = calcul du processeur (additionné sur tous les cœurs, peut dépasser `real`), `sys` = temps du système (lecture disque...). `real` élevé avec `user` faible = on attend (disque, NAS, réseau). Toujours mesurer plusieurs fois : la première mesure est souvent faussée.
+- **`tail -f` ne s'arrête jamais tout seul**, même quand le script a fini : il attend de nouvelles lignes. `Ctrl+C` arrête le `tail`, pas le script lancé avec `nohup ... &`. `jobs` liste les tâches en arrière-plan de ce terminal (rien = plus rien ne tourne).
 
 ## Git
 
 - **`.env` n'est jamais commité** : il contient les valeurs propres à la machine. `.env.example` sert de modèle.
+- **`git status` avant chaque commit** : la liste `Untracked files` montre les fichiers jamais commités. C'est ainsi qu'on repère une copie inattendue (un `scripts/train.py` modifié alors que c'est `scripts/pytorch/train.py` qu'on lançait). Avant de lancer un script, vérifier le chemin dans l'onglet VS Code.
 
 ## Vidéo et FFmpeg
 
@@ -167,6 +170,10 @@ Les problèmes de cadence des vidéos BDD100K ont tous la même cause : la **cad
 - **`()` / `[]` / `{}`** : tuple (non modifiable, pas de `.append`), liste, dictionnaire (`d["cle"] = valeur`).
 - **Importer une fonction d'un script pour la tester** : `from build_csv import frame_to_rows` depuis son dossier. `if __name__ == "__main__":` empêche `main()` de se lancer à l'import.
 - **Dans un script, rien ne s'affiche sans `print`** (contrairement au Python interactif).
+- **Fonction ou classe sans parenthèses** : `build_transforms`, `nn.CrossEntropyLoss`, `time.time` désignent la fonction ou la classe elle-même ; il faut `()` pour l'appeler. Souvent aucune erreur sur le moment, le problème apparaît plus loin.
+- **Affectation multiple** : `a, b = f(), g(a)` calcule tout le côté droit **avant** de remplir `a` -> `NameError`. Une ligne par variable quand l'une dépend de l'autre.
+- **Formats dans une f-string** : `{x:.3f}` (3 décimales), `{x:.1%}` (x 100, 1 décimale, `%`), `{x:.0f}` (entier). Guillemets simples dedans : `f"{d['loss']:.3f}"`. Des f-strings à la suite entre parenthèses sont collées en une seule chaîne.
+- **`enumerate` et `zip`** : `for i, x in enumerate(liste)` donne le numéro et l'élément (sans déballer : un couple `(0, "car")`). `zip(a, b)` associe deux listes élément par élément ; il ne s'affiche pas (`<zip object>`), il se parcourt : `for nom, r in zip(CLASSES, recall):`.
 
 ### pandas
 
@@ -198,3 +205,36 @@ Les problèmes de cadence des vidéos BDD100K ont tous la même cause : la **cad
 - **Trois splits** : train pour apprendre, val pour régler, test jamais regardé avant la note finale. Le test garde la répartition réelle des classes ; le plafond (`MAX_PER_CLASS`) ne s'applique qu'à train et val.
 - **Comparer deux comptages qui doivent concorder** (CSV <-> dossiers) : c'est ainsi qu'un `KEEP_TRUNCATED = False` oublié s'est vu.
 - **Déséquilibre** : 64 `car` pour 1 `bus` ; un modèle qui répond toujours " car " aurait 93 % de précision globale. Regarder le F1-score par classe.
+
+## PyTorch
+
+- **Poids pré-entraînés et `TORCH_HOME`** : torchvision cherche les poids dans `$TORCH_HOME/hub/checkpoints/` et ne les télécharge que s'ils n'y sont pas. Par défaut ce dossier est dans le conteneur (`~/.cache/torch`), perdu quand il est recréé ; ici `TORCH_HOME=/work/torch` (fixé dans `docker-compose.yml`) le met sur le serveur. Comme `download.pytorch.org` est bloqué : télécharger le `.pth` sur le PC, le glisser dans `/work/torch/hub/checkpoints/` avec VS Code, garder le nom exact (`resnet18-f37072fd.pth`) et vérifier avec `sha256sum` (doit commencer par `f37072fd`). Si torchvision affiche `Downloading: ...`, le fichier n'est pas au bon endroit ou pas au bon nom.
+- **Variable d'environnement du conteneur** : modifier `environment:` dans `docker-compose.yml` ne suffit pas, il faut recréer le conteneur (`docker compose up -d` sur le serveur). Vérifier avec `echo $TORCH_HOME`.
+- **Ordre des dimensions** : PIL donne `img.size = (largeur, hauteur)`, un tenseur image est `(canaux, hauteur, largeur)` = `(3, 224, 224)`, un lot `(N, C, H, W)` (NCHW, aussi attendu par ONNX et DeepStream). `ToTensor` permute les axes et divise par 255 (valeurs 0...1) : ne jamais permuter soi-même avant.
+- **Normalisation ImageNet** : `MEAN` / `STD` = moyenne et écart-type des pixels d'ImageNet, canal par canal (R, V, B, sur l'échelle 0...1). `Normalize` fait `(x - moyenne) / écart-type` -> valeurs centrées autour de 0 (~ -2 à +2,6). On garde la règle du pré-entraînement même si nos images ont d'autres statistiques : le réseau attend ces " unités ", et ses `BatchNorm` absorbent le petit décalage.
+- **Transformations (`T.Compose`)** : une chaîne d'étapes, appelée comme une fonction (`transform(img)`). Étapes sur l'image PIL d'abord (`Resize`, `RandomHorizontalFlip`, `ColorJitter`), puis `ToTensor`, puis `Normalize` sur le tenseur. Le hasard est retiré à chaque lecture : la même image arrive différente à chaque époque.
+- **Augmentations et `shuffle` en train seulement** : en train, elles aident à généraliser, et sans mélange les lots ne contiendraient qu'une classe (rangées par dossier). En val, on veut des images proches du terrain et identiques d'une évaluation à l'autre, pour comparer les époques et les runs ; l'ordre n'y change rien (pas d'apprentissage).
+- **`Dataset`** : `__init__` dresse une fois la liste `(chemin, label)` sans ouvrir d'image ; `__len__` = sa longueur ; `__getitem__(i)` ouvre l'image no `i` (`.convert("RGB")`), la transforme, renvoie `(image, label)`. Le format de retour est libre (couple, dictionnaire...) : le `DataLoader` assemble les lots en suivant sa structure, et la boucle doit le déballer pareil (`for images, labels in loader`). La transformation (train ou val) est choisie par qui crée le dataset, pas dans `__getitem__`.
+- **`torch.load(chemin, weights_only=True, map_location=device)`** : un `.pt` est un *pickle*, qui peut exécuter du code au chargement ; `weights_only=True` n'accepte que des tenseurs (suffisant pour un `state_dict`) et fait taire le `FutureWarning`. `map_location` charge directement sur le bon appareil.
+- **Taille du lot (`BATCH_SIZE`)** : pas de valeur " juste ", un compromis. Trop petit (8) : GPU sous-utilisé, gradient bruité, `BatchNorm` peu fiable sous 16-32. Trop grand (2048) : mémoire GPU dépassée, peu de pas par époque, généralise souvent moins bien. 128 avec ResNet-18 en 224 x 224 : quelques Go de mémoire, environ 420 pas par époque. Le taux d'apprentissage va avec : un lot 4 fois plus grand demande souvent un `LR` plus grand. Les puissances de 2 sont surtout une habitude.
+- **`pin_memory=True`** : le `DataLoader` range les lots en mémoire verrouillée (*pinned*), la seule que la copie RAM -> GPU sait lire directement. Sans elle, PyTorch fait une copie intermédiaire en plus. Permet aussi `.to(device, non_blocking=True)` : la copie du lot suivant se fait pendant que le GPU calcule. Inutile sans GPU (dans un test, par exemple).
+- **Un `DataLoader` ne s'indexe pas, il se parcourt** : pas de `loader[0]`. `iter(loader)` commence un parcours (mélange si `shuffle=True`, démarre les processus), `next(...)` donne l'élément suivant. `next(iter(loader))` = le **premier lot** (`batch_size` images d'un coup), pratique pour un test ou pour regarder un lot. Une boucle `for` fait `iter` puis `next` à chaque tour, jusqu'à `StopIteration`.
+- **Logits et softmax** : le modèle sort un score par classe (*logits*), n'importe quel réel, pas une probabilité (forme `(lot, 5)`). `torch.softmax(logits, dim=1)` les rend positifs et de somme 1. On ne met pas la softmax dans le modèle : `CrossEntropyLoss` la fait elle-même (plus stable), et `argmax` donne la même classe sur logits et probabilités.
+- **Perte (`loss_fn`)** : mesure à quel point le modèle se trompe, **un seul nombre** pour tout le lot (la moyenne). `CrossEntropyLoss` = `-log(probabilité donnée à la bonne classe)` : 0,1 si 90 %, 4,6 si 1 %. Au départ, au hasard entre 5 classes : environ `log(5) ~ 1,6`. Elle se crée avec des parenthèses : `nn.CrossEntropyLoss()`.
+- **Optimiseur (`optimizer`)** : modifie les poids pour faire baisser la perte. `loss.backward()` calcule, pour chaque poids, dans quel sens le bouger (le gradient) ; `optimizer.step()` les bouge d'un petit pas (taille réglée par `lr`) ; `optimizer.zero_grad()` efface les gradients du lot précédent (sinon ils s'additionnent). Il reçoit la liste des poids à modifier, `model.parameters()` : créer le modèle (et le `.to(device)`) **avant** l'optimiseur. AdamW = descente de gradient qui adapte le pas de chaque poids.
+- **Pourquoi `zero_grad` n'est pas automatique** : l'accumulation est parfois voulue. Lot de 512 alors que seulement 128 tiennent en mémoire : 4 `backward()` (perte divisée par 4), puis un seul `step()`. Lightning le fera seul (`Trainer(accumulate_grad_batches=4)`).
+- **Les 5 étapes d'un pas d'apprentissage** : `.to(device)` -> `logits = model(images)` -> `loss = loss_fn(logits, labels)` -> `optimizer.zero_grad()` + `loss.backward()` -> `optimizer.step()`.
+- **`.to(device)` sur un tenseur renvoie une copie** : `images = images.to(device)`, sinon la copie est perdue (`Expected all tensors to be on the same device`). Exception : `model.to(device)` déplace le modèle sur place.
+- **`loss.item()`** : `loss` est un tenseur GPU relié au graphe de calcul ; `.item()` en tire un `float` Python. `total_loss += loss` sans `.item()` garde les graphes de tous les lots -> la mémoire GPU sature. `loss.item() * len(labels)` puis division par `n` : moyenne juste, même si le dernier lot est plus petit.
+- **`model.train()` / `model.eval()`** : ne lancent rien, changent le mode de certaines couches. `BatchNorm` : statistiques du lot en cours (train) ou moyenne mémorisée (eval) ; `Dropout` : actif (train) ou non (eval). Oublier `model.eval()` fausse le score de val sans erreur.
+- **`torch.no_grad()`** (ou `@torch.no_grad()` sur une fonction) : pas de graphe de gradients, plus rapide et moins de mémoire. Pour la validation et l'inférence.
+- **Matrice de confusion** : `confusion[vrai, prédit]`. Diagonale = bonnes réponses ; rappel d'une classe = diagonale / somme de sa ligne. Remplissage sans boucle : numéroter les cases `vrai * 5 + prédit`, puis `torch.bincount(codes, minlength=25).reshape(5, 5)`.
+- **Accuracy équilibrée** = moyenne des rappels par classe. Sur val (20 000 `car` sur 23 856) : un modèle qui répond toujours " car " aurait 84 % d'accuracy, mais 20 % d'accuracy équilibrée.
+- **Essai rapide (`LIMIT_BATCHES`)** : val n'est pas mélangé et rangé par classe, donc 20 lots = que des `car` : accuracy sans intérêt et accuracy équilibrée `nan` (0 / 0 pour les classes absentes). Normal ; disparaît sur val complet. `None` désactive la limite, pas `0`.
+
+## Tests (pytest)
+
+- **Fixture** : une fonction marquée `@pytest.fixture` qui prépare quelque chose pour un test (un dossier, des fausses données). Le test la demande **par le nom de son paramètre** (`def test_x(fake_crops):`) ; pytest l'exécute avant le test et passe ce qu'elle renvoie. On n'appelle jamais une fixture soi-même : `fake_crops(...)` plante, `fake_crops` est déjà le résultat.
+- **Une fixture peut en demander d'autres**, de la même façon : `def fake_crops(tmp_path):` reçoit `tmp_path`.
+- **Fixtures fournies par pytest**, reconnues à leur nom exact : `tmp_path` (un dossier vide, neuf pour chaque test), `capsys` (ce qu'affiche `print`), `monkeypatch` (modifier une constante le temps du test). Liste complète : `pytest --fixtures`.
+- **Tester sur de fausses données** créées par une fixture : le test ne dépend pas de `/work`, tourne en une seconde et donne toujours le même résultat.

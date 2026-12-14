@@ -117,6 +117,15 @@ Scripts de données (dans le Dev Container, à lancer dans cet ordre) :
 | `python scripts/data/build_csv.py` | annotations BDD100K -> `/work/data/vehicles.csv` (un véhicule par ligne, filtres, splits train / val / test) |
 | `python scripts/data/crop_vehicles.py` | une image par véhicule dans `/work/data/crops/<split>/<classe>/` (marge de 10 %, 20 000 au plus par classe en train et val) |
 
+Entraînement (dans le Dev Container) :
+
+| Commande | Effet |
+|---|---|
+| `pytest -v` | tests (dont le `Dataset`, sur de fausses images) |
+| `python scripts/pytorch/train.py` | fine-tuning d'un ResNet-18 avec une boucle PyTorch écrite à la main, 1 GPU -> `/work/models/pytorch/best.pt` |
+
+Les poids pré-entraînés de `torchvision` sont lus dans `/work/torch/hub/checkpoints` (`TORCH_HOME`). Le serveur ne peut pas les télécharger : les récupérer sur le PC (voir [scripts/pytorch/EXERCICES.md](scripts/pytorch/EXERCICES.md), exercice 0).
+
 La machine est partagée : `docker compose down` n'arrête que les conteneurs de ce projet. Ne jamais redémarrer Docker ni toucher aux conteneurs des autres.
 
 ## Ce que j'ai appris
@@ -142,6 +151,13 @@ Les petites astuces au fil de l'eau sont dans [ASTUCES.md](ASTUCES.md).
 - Comparer deux comptages qui doivent concorder (CSV et dossiers) a révélé un filtre resté actif par erreur.
 
 ### J2 : PyTorch, puis Lightning
+
+**PyTorch pur** (détail dans [scripts/pytorch/EXERCICES.md](scripts/pytorch/EXERCICES.md)) :
+- Un `Dataset` dresse la liste des fichiers et ouvre chaque image à la demande ; le `DataLoader` en fait des lots mélangés, préparés en parallèle.
+- Le prétraitement doit être identique à l'entraînement et à l'inférence (normalisation ImageNet, redimensionnement étiré comme DeepStream, ordre RGB) : une erreur d'ordre des couleurs ne plante pas, elle dégrade le score en silence.
+- Une boucle d'entraînement tient en 5 étapes : envoyer sur le GPU, prédire, calculer la perte, `zero_grad` + `backward`, `step`. En évaluation : `model.eval()` et `torch.no_grad()`.
+- Le meilleur modèle se choisit sur l'accuracy équilibrée : sur val, répondre toujours " car " donnerait 84 % d'accuracy mais 20 % d'accuracy équilibrée.
+- Score de référence (ResNet-18 pré-entraîné, 5 époques de 45 s sur 1 GPU) : accuracy 89,2 %, accuracy équilibrée 79,1 % sur val. Points faibles : `motor` (61,5 %, confondu avec `bike`) et `bus` (66,6 %, confondu avec `truck`), les classes les plus rares.
 
 ### J3 : Passage à l'échelle et MLflow
 

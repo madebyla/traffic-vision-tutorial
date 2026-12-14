@@ -22,6 +22,7 @@ services:
       NVIDIA_DRIVER_CAPABILITIES: compute,utility,video  # "video" : encodage GPU pour FFmpeg
       MLFLOW_TRACKING_URI: http://mlflow:5000
       PYTHONPATH: /workspace/src
+      TORCH_HOME: /work/torch  # poids pre-entraines dans /work/torch/hub/checkpoints (gardes si le conteneur est recree)
     volumes:
       - .:/workspace                               # le depot
       - ${BDD100K_HOST_DIR}:/datasets/bdd100k:ro   # le dataset, en lecture seule
